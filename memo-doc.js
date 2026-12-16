@@ -435,6 +435,7 @@
   // ---------------- document layout (pages of ops) ----------------
   const LEGF = { n: 'normal', b: 'bold' };
   const legSt = (b, px) => { const fam = FONTS.LEG; return { f: 'LEG', s: px * U, b: !!b, i: false, px, fam }; };
+  const attMarker = i => '\u2066' + (i + 1) + '.\u2069';   // N25-R45: «n.» وحدة LTR معزولة (النقطة بعد الرقم دائماً)
   function plainWrap(text, maxW, st) {
     const words = String(text).split(' ').filter(w => w !== ''), out = []; let line = '';
     const chop = word => { const parts = []; let cur = ''; for (const ch of word) { if (cur && meas(cur + ch, st) > maxW) { parts.push(cur); cur = ch; } else cur += ch; } if (cur) parts.push(cur); return parts; };
@@ -519,14 +520,18 @@
       op({ t: 'text', text: 'المرفقات :', x: right, y: y + lh * 0.7, st: f16b, al: 'right' });
       op({ t: 'line', x1: right - tw, y1: y + lh * 0.7 + 3, x2: right, y2: y + lh * 0.7 + 3 });
       y += lh;
+      // N25-R45: العلامة وحدة ثابتة «n.» معزولة الاتجاه (LRI…PDI) عند يمين القائمة، والنص يبدأ يسارها بعد فراغ واضح؛ الأسطر الملتفّة تحاذي بداية النص؛ النقطة ملتصقة بالرقم
+      const attBase = state.base.att || baseLegacy().att, attSt = resolve({}, attBase);
+      const mkW = Math.max(...attP.map((_, i) => meas(attMarker(i), attSt))), mkGap = meas('م', attSt) * 1.2, mkCol = mkW + mkGap;
+      const drawMarker = (i, yy, rowH) => op({ t: 'text', text: attMarker(i), x: right - meas(attMarker(i), attSt), y: yy + rowH * 0.7, st: attSt, al: 'left' });
       attP.forEach((p, i) => {
-        const base = state.base.att || baseLegacy().att, tp = trimPara(p), plainRuns = tp.r.every(r => r.f == null && r.s == null && r.b == null && r.i == null);
+        const base = attBase, tp = trimPara(p), plainRuns = tp.r.every(r => r.f == null && r.s == null && r.b == null && r.i == null);
         if (base.f === 'LEG' && plainRuns && (!p.a || p.a === 'r') && !tp.r.some(r => /\n/.test(r.t))) {
-          // مذكرة قديمة/نص خام بالخط القديم: نفس رسم المنفِّذ القديم بالضبط (نص متّصل لكل سطر)
-          plainWrap((i + 1) + '. ' + runsText(tp.r), contentW, f16).forEach(ln => { need(lh); op({ t: 'text', text: ln, x: right, y: y + lh * 0.7, st: f16, al: 'right' }); y += lh; });
+          // مذكرة قديمة/نص خام بالخط القديم: نص متّصل لكل سطر، يبدأ يسار العلامة
+          plainWrap(runsText(tp.r), contentW - mkCol, f16).forEach((ln, li) => { need(lh); if (li === 0) drawMarker(i, y, lh); op({ t: 'text', text: ln, x: right - mkCol, y: y + lh * 0.7, st: f16, al: 'right' }); y += lh; });
         } else {
-          const rows = layoutPara({ r: [{ t: '.' + (i + 1) }].concat(tp.r) }, base, () => contentW);   // «.n» كي يظهر الترقيم كما في الرسم القديم (نقطة يسار الرقم)
-          rows.forEach((row, ri) => { need(row.h); emitA(row, ri === rows.length - 1, right, contentW, y, p.a || AL_DEFAULT.att); y += row.h; });
+          const rows = layoutPara({ r: tp.r }, base, () => contentW - mkCol);
+          rows.forEach((row, ri) => { need(row.h); if (ri === 0) drawMarker(i, y, row.h); emitA(row, ri === rows.length - 1, right - mkCol, contentW - mkCol, y, p.a || AL_DEFAULT.att); y += row.h; });
         }
       });
       y += lh * 0.5;
@@ -753,7 +758,11 @@
     if (attP.length) {
       ch.push(new Paragraph({ text: '' }));
       ch.push(P([legRun('المرفقات :', { bold: true, underline: {} })], { alignment: AT.r }));
-      attP.forEach((p, i) => ch.push(P(docxRuns(D, [{ t: (i + 1) + '. ' }].concat(p.r), state.base.att || baseLegacy().att), { alignment: alOf(p.a, 'r') })));
+      // N25-R45: علامة «n.» وحدة LTR مستقلة + Tab، وفقرة RTL بمسافة بادئة معلّقة (start = عرض العمود، hanging = نفسه) فتحاذي الأسطر الملتفّة بداية النص
+      const attBase = state.base.att || baseLegacy().att, mkDigits = String(attP.length).length, mkCol = 160 * mkDigits + 100 + 300;
+      attP.forEach((p, i) => ch.push(P(
+        docxRuns(D, [{ t: '\u202D' + (i + 1) + '.\u202C' }], attBase, { rightToLeft: false }).concat([new D.TextRun({ children: [new D.Tab()], rightToLeft: true })], docxRuns(D, p.r, attBase)),
+        { alignment: alOf(p.a, 'r'), indent: { start: mkCol, hanging: mkCol } })));
     }
     const sT = lineOf(state, hdr, 'stitle', 'senderTitle'), sN = lineOf(state, hdr, 'sname', 'senderName');
     if (lineHas(sT) || lineHas(sN)) {
@@ -784,7 +793,7 @@
       (state.table ? (() => { const own = tableOwners(state.table); return '<table dir="rtl" style="direction:rtl;border-collapse:collapse;margin:18px ' + (state.table.ta === 'r' ? '0 0 auto' : state.table.ta === 'l' ? 'auto 0 0' : 'auto 0') + ';width:' + (state.table.tw ? state.table.tw + '%' : 'auto') + '">' + state.table.c.map((row, ri) => '<tr>' + row.map((c, ci) => { if (own[ri][ci].r !== ri || own[ri][ci].c !== ci) return ''; const sp = cellSpan(c); return '<td' + (sp.cs > 1 ? ' colspan="' + sp.cs + '"' : '') + (sp.rs > 1 ? ' rowspan="' + sp.rs + '"' : '') + ' style="border:1px solid #000;padding:6px 14px;' + ta(c.a, 'c') + 'white-space:normal;word-wrap:break-word">' + runsHtml(c.r, state.base.table) + '</td>'; }).join('') + '</tr>').join('') + '</table>'; })() : '') +
       (afterHasText(state) ? '<div style="margin-top:12px;text-align:justify">' + state.after.map(p => para(p, state.base.after, false, 'j')).join('') + '</div>' : '') +
       '<p style="margin-top:18px;' + ta(state.closing.a, 'c') + '">' + runsHtml(state.closing.r, state.base.closing) + '</p>' +
-      (att.length ? '<div style="margin-top:18px;text-align:right"><div style="display:inline-block;font-weight:700;text-decoration:underline">المرفقات :</div><div style="margin-top:4px">' + att.map((p, i) => '<div style="' + ta(p.a, 'r') + '">' + e((i + 1) + '. ') + runsHtml(p.r, state.base.att || baseLegacy().att) + '</div>').join('') + '</div></div>' : '') +
+      (att.length ? '<div style="margin-top:18px;text-align:right"><div style="display:inline-block;font-weight:700;text-decoration:underline">المرفقات :</div><div style="margin-top:4px">' + '<table dir="rtl" style="direction:rtl;border-collapse:collapse;width:100%">' + att.map((p, i) => '<tr><td style="width:' + (String(att.length).length * 12 + 26) + 'px;vertical-align:top;white-space:nowrap;text-align:right;padding:0 0 0 12px"><span dir="ltr" style="unicode-bidi:isolate">' + (i + 1) + '.</span></td><td style="vertical-align:top;' + ta(p.a, 'r') + '">' + runsHtml(p.r, state.base.att || baseLegacy().att) + '</td></tr>').join('') + '</table>' + '</div></div>' : '') +
       '<div style="margin-top:60px;margin-right:40%">' + (lineHas(sT) ? '<p style="' + ta(sT.a, 'c') + '">' + runsHtml(sT.r, state.base.stitle || baseLegacy().stitle) + '</p>' : '') + (lineHas(sN) ? '<p style="' + ta(sN.a, 'c') + '">' + runsHtml(sN.r, state.base.sname || baseLegacy().sname) + '</p>' : '') + '</div></div>';
   }
 

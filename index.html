@@ -28,6 +28,7 @@ body { font-family: 'Segoe UI', Arial, sans-serif; background: #eef2f7; color: #
 .login-field label { display: block; font-size: 0.82rem; font-weight: 600; color: #4A5568; margin-bottom: 6px; }
 .login-field input { width: 100%; padding: 12px 14px; border: 1.5px solid #E2E8F0; border-radius: 10px; font-family: inherit; font-size: 0.95rem; }
 .login-field input:focus { outline: none; border-color: #2E4057; }
+body.gpsx-only #appHeader nav, body.gpsx-only #pendingSyncBadge { display: none !important; }
 .login-btn { width: 100%; padding: 13px; background: #2E4057; color: white; border: none; border-radius: 10px; font-family: inherit; font-size: 0.95rem; font-weight: 700; cursor: pointer; margin-top: 8px; }
 .login-btn:hover { background: #1a2e4a; }
 .login-btn:disabled { opacity: 0.6; }
@@ -414,6 +415,7 @@ tbody tr:hover { background: #F7FAFC; }
     </div>
     <button class="login-btn" id="loginBtn" onclick="doLogin()">دخول</button>
     <div class="login-error" id="loginError"></div>
+    <button class="login-btn" id="gpsxOffBtnLogin" onclick="gpsxOpenOffline()" style="display:none;background:#2f855a">🧭 فتح GPS (جهاز مهيّأ — بلا دخول)</button>
   </div>
 </div>
 
@@ -487,7 +489,8 @@ tbody tr:hover { background: #F7FAFC; }
     <div class="card" onclick="showPage('form');clearForm();"><span class="icon">➕</span><span class="label">إضافة كشف</span></div>
     <div class="card" id="svcHubCard" onclick="openRecordsHubFeature()"><span class="icon">📚</span><span class="label">السجلات والتقارير</span></div>
     <div class="card" onclick="showPage('lines');showLinesHome();"><img src="icon-lines.png" class="icon-img icon-img-xl"><span class="label">الخطوط</span></div>
-    <div class="card" id="svcGpsCard" onclick="openGpsFeature()"><span class="icon">📍</span><span class="label">GPS</span></div>
+    <div class="card" id="svcGpsCard" onclick="openGpsFeature()"><span class="icon">📍</span><span class="label">خريطة الأبراج (القديمة)</span></div>
+    <div class="card" id="svcGpsxCard" onclick="openGpsSection()"><span class="icon">🧭</span><span class="label">GPS</span></div>
     <div class="card" onclick="showPage('thermal');showThermalHome();"><img src="icon-thermal.png" class="icon-img icon-img-lg"><span class="label">الكشف الحراري</span></div>
     <div class="card" onclick="showPage('departures');loadDepartures();"><span class="icon">🚨</span><span class="label">المغادرات</span></div>
     <div class="card" onclick="showPage('pendingSync');renderPendingSyncPage();"><span class="icon">⏳</span><span class="label">المعلّقة</span></div>
@@ -911,6 +914,8 @@ tbody tr:hover { background: #F7FAFC; }
 <!-- ADMIN -->
 
 <!-- LINES PAGE -->
+<div class="page" id="page-gpsx"><div id="gpsxRoot"></div></div>
+
 <div class="page" id="page-lines">
   <div class="page-title"><img src="icon-lines.png" style="width:28px;height:28px;vertical-align:middle;margin-left:6px"> الخطوط</div>
   <div id="linesHomeView">
@@ -1378,7 +1383,7 @@ tbody tr:hover { background: #F7FAFC; }
           <label style="display:flex;align-items:center;gap:5px;font-size:0.85rem;background:#EBF0F5;padding:4px 10px;border-radius:14px"><input type="checkbox" id="drpActivityAll" checked onchange="onDrpActivityAllToggle()"> الكل</label>
           <label style="display:flex;align-items:center;gap:5px;font-size:0.85rem"><input type="checkbox" class="drpActivityChk" value="visual" onchange="onDrpActivityPick()"> 🔍 كشف بصري</label>
           <label style="display:flex;align-items:center;gap:5px;font-size:0.85rem"><input type="checkbox" class="drpActivityChk" value="thermal" onchange="onDrpActivityPick()"> 🌡️ كشف حراري</label>
-          <label style="display:flex;align-items:center;gap:5px;font-size:0.85rem"><input type="checkbox" class="drpActivityChk" value="maint_outage" onchange="onDrpActivityPick()"> 🔧 صيانة بإطفاء</label>
+          <label style="display:flex;align-items:center;gap:5px;font-size:0.85rem"><input type="checkbox" class="drpActivityChk" value="maint_outage" onchange="onDrpActivityPick()"> 🔧 صيانة بإطفاء (مبرمجة + طارئة)</label>
           <label style="display:flex;align-items:center;gap:5px;font-size:0.85rem"><input type="checkbox" class="drpActivityChk" value="maint_no_outage" onchange="onDrpActivityPick()"> 🔧 صيانة بدون إطفاء</label>
           <label style="display:flex;align-items:center;gap:5px;font-size:0.85rem"><input type="checkbox" class="drpActivityChk" value="fire" onchange="onDrpActivityPick()"> 🔥 إزالة مسببات حرائق</label>
         </div>
@@ -3659,7 +3664,16 @@ document.addEventListener('DOMContentLoaded', () => {
 function showLogin() {
   document.getElementById('loginScreen').style.display = 'flex';
   document.getElementById('appRoot').style.display = 'none';
+  try { const b = document.getElementById('gpsxOffBtnLogin'); if (b) b.style.display = localStorage.getItem('gpsx_device') ? '' : 'none'; } catch (e) {}   // N25-R47: جهاز مهيّأ لفتح GPS أوفلاين
 }
+// N25-R47: فتح GPS فقط (قراءة فقط) من شاشة الدخول على جهاز نزّل بياناته سابقاً؛ لا جلسة ولا RPC ولا بقية أقسام التطبيق
+function gpsxOpenOffline() {
+  window.__gpsOnly = true; document.body.classList.add('gpsx-only');
+  document.getElementById('loginScreen').style.display = 'none'; document.getElementById('appRoot').style.display = 'block';
+  try { document.getElementById('headerUserName').textContent = 'GPS — جهاز مهيّأ'; } catch (e) {}
+  openGpsSection();
+}
+function gpsxExitOnly() { window.__gpsOnly = false; document.body.classList.remove('gpsx-only'); try { if (typeof gpsxLeave === 'function') gpsxLeave(); } catch (e) {} document.querySelectorAll('.page').forEach(p => p.classList.remove('active')); showLogin(); }
 
 // تتحقق من أن الحساب المحفوظ بالجلسة لسه موجود ومفعّل، وتصحّح الدور من قاعدة البيانات.
 // بدونها كان يكفي تعديل التخزين المحلي يدوياً لرفع الصلاحية لمدير داخل الواجهة.
@@ -3726,6 +3740,7 @@ async function doLogin() {
 }
 
 function enterApp() {
+  window.__gpsOnly = false; document.body.classList.remove('gpsx-only');
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('appRoot').style.display = 'block';
   document.getElementById('loginUserInput').value = '';
@@ -3796,7 +3811,8 @@ const HOME_CATALOG = [
   { id: 'lines', sec: 'lines', name: 'الخطوط', sub: 'بيانات وحالة الخطوط', img: 'icon-lines.png', cls: 'icon-img icon-img-xl', legacy: 'homeLinesCard', avail: _any, open: () => { showPage('lines'); showLinesHome(); } },
   { id: 'lines_info', sec: 'lines', name: 'بيانات الخطوط', sub: 'جدول الخطوط', icon: '📋', avail: _any, open: () => { showPage('lines'); showLinesHome(); return showLinesInfo(); } },
   { id: 'lines_status', sec: 'lines', name: 'حالة الخطوط', sub: 'الموقف الحالي', icon: '📡', avail: _any, open: () => { showPage('lines'); showLinesHome(); return showLinesStatus(); } },
-  { id: 'tower_map', sec: 'lines', name: 'خريطة الأبراج', sub: 'GPS وموقع الأبراج', icon: '📍', avail: _any, open: () => openGpsFeature() },
+  { id: 'gpsx', sec: 'lines', name: 'GPS', sub: 'خطوط ونقاط الأبراج (أوفلاين)', icon: '🧭', avail: _any, open: () => openGpsSection() },
+  { id: 'tower_map', sec: 'lines', name: 'خريطة الأبراج (القديمة)', sub: 'الخريطة التشغيلية', icon: '📍', avail: _any, open: () => openGpsFeature() },
   { id: 'departures', sec: 'dep', name: 'المغادرات', sub: 'متابعة الأعطال', icon: '🚨', avail: _any, open: () => { showPage('departures'); loadDepartures(); } },
   { id: 'dep_treat', sec: 'dep', name: 'معالجة المغادرات', sub: 'تسجيل معالجة', icon: '🔧', avail: _any, open: _depOpen('treat') },
   { id: 'dep_log', sec: 'dep', name: 'سجل المعالجات', sub: 'المغادرات المعالَجة', icon: '✅', avail: _any, open: _depOpen('log') },
@@ -4031,7 +4047,7 @@ function applyRolePermissions() {
 // ========================
 // NAVIGATION
 // ========================
-const OPERATION_PAGES = ['homeCustom','form','records','departures','pendingSync','thermal','lines','inventory','admin','staffStats','dailyReport','forms','memo','backup','recordsHub','workOrders'];
+const OPERATION_PAGES = ['homeCustom','form','records','departures','pendingSync','thermal','lines','inventory','admin','staffStats','dailyReport','forms','memo','backup','recordsHub','workOrders','gpsx'];
 
 let pageStack = [];
 
@@ -4356,6 +4372,7 @@ function cancelToHome() {
 }
 
 function showPage(id, btn) {
+  if (window.__gpsOnly && id !== 'gpsx') { gpsxExitOnly(); return; }   // N25-R47: وضع GPS فقط لا ينتقل لبقية الأقسام
   pageNavigationRequestSeq++;
   if (id === 'home') { try { homeSyncPublished(); } catch (e) {} }   // N25-R43: عند فتح الرئيسية
   try { if (typeof hubEditNavReset === 'function') hubEditNavReset(); } catch (e) {}   // v335-C6r13: طلب فتح تعديل معلّق من الأرشيف يسقط بأي تنقّل
@@ -4375,6 +4392,7 @@ function showPage(id, btn) {
   }
   const currentActive = document.querySelector('.page.active');
   const currentId = currentActive ? currentActive.id.replace('page-','') : null;
+  if (currentId === 'gpsx' && id !== 'gpsx') { try { if (typeof gpsxLeave === 'function') gpsxLeave(); } catch (e) {} }   // N25-R46: إيقاف موقعي/التعديل عند مغادرة القسم
   if (currentId === 'lines' && id !== 'lines') { try { if (typeof tmapIsOpen === 'function' && tmapIsOpen()) showLinesHome(); } catch (e) {} }   // N25-R40: مغادرة صفحة الخطوط تُغلق الخريطة (الخريطة تُفتح من أيقونة GPS فقط)
   if (currentId !== id) levelStack = []; // مستويات الصفحة السابقة ما تعود تخص الصفحة الجديدة
   if (!isGoingBack && currentId && currentId !== id) {
@@ -10505,7 +10523,8 @@ const FEAT_MODULE_SRC = { svg: './tower-svg.js', insp: './inspection-editor.js',
   lpg: './lines-pages.js', ladm: './lines-admin.js', lprt: './lines-print.js', acct: './accounts.js', emg: './emergency-departures.js', tg: './work-telegram.js',
   topo: './topology-admin.js',   // N25-R6: إدارة ترقيم الأبراج + مواصفات البرج
   tmap: './tower-map.js',   // N25-R34: خريطة الأبراج + التقاط موقع البرج
-  omap: './offline-map.js' };   // N25-R42: خريطة واسط دون إنترنت (PMTiles محلي)
+  omap: './offline-map.js',
+  gpsx: './gps-section.js' };   // N25-R46: قسم GPS مستقل (تجريبي): KMZ على الجهاز + تعديلات محلية   // N25-R42: خريطة واسط دون إنترنت (PMTiles محلي)
 
 const FEAT_MODULE_DEPS = { insp: ['svg'], treat: ['svg'], ladm: ['lpg'], lexp: ['hist'], thist: ['hist'] };   // v335-C6r24 (P02): سجل البرج يستخدم مُرقِّم المعالجات   // v335-C6r21 (P01-B1): التصدير يستخدم مُرقِّم السجل
 
@@ -10658,6 +10677,7 @@ function openDepLogExportModal() { return featRun(['lexp'], () => openDepLogExpo
 // يبقى هنا دائماً: lines-data.js وLINES_INFO، linesInfoCache وloadLinesInfoFromDB وgetLinesInfoData، كاش أبراج الخطوط وgetLineTowers (متزامن)،
 // الجلسة/الصلاحيات، صفحة المعلّقة، أدوات Canvas/PDF المشتركة. كل وحدة هنا: Promise واحد مشترك، تنفيذ مرة واحدة، إعادة المحاولة بعد الفشل.
 function showLinesInfo() { return featRun(['lpg'], () => showLinesInfoImpl(), 'lpg'); }
+function openGpsSection() { showPage('gpsx'); return featRun(['gpsx', 'omap'], (tok) => gpsxOpenImpl(tok), 'gpsx'); }   // N25-R46: قسم GPS المستقل (تجريبي)
 function openGpsFeature() { showPage('lines'); { const h = document.getElementById('linesHomeView'); if (h) h.style.display = 'none'; } return showTowerMap(); }
 // N25-R40: العودة إلى الخريطة من تفاصيل برج/كشف بصري/كشف حراري فُتحت منها (المستوى يُدفع بعد فتح الوجهة)
 function backToMap() {
