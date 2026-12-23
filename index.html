@@ -423,6 +423,7 @@ tbody tr:hover { background: #F7FAFC; }
 .set-tabs { display: flex; gap: 6px; margin-bottom: 12px; } .set-tabs button { flex: 1; padding: 9px 4px; border: 1.5px solid #E2E8F0; background: #fff; border-radius: 10px; font-family: inherit; font-size: 0.82rem; font-weight: 600; color: #4A5568; cursor: pointer; min-height: 42px; } .set-tabs button.on { background: #2E4057; color: #fff; border-color: #2E4057; }
 
 /* N25R49: شاشة المراقب (الذاكرة والاستخدام) */
+.mon-sec { margin: 16px 0 8px; font-size: 0.95rem; color: #1a2e4a; } .off-res { border-top: 1px dashed #E2E8F0; padding-top: 6px; margin-top: 6px; }
 .mon-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 0.78rem; color: #718096; } .mon-top .btn { min-height: 40px; padding: 6px 12px; }
 .mon-card { background: #fff; border: 1px solid #E2E8F0; border-radius: 14px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.05); } .mon-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: #1a2e4a; } .mon-ic { font-size: 1.2rem; }
 .mon-val { font-size: 1.6rem; font-weight: 800; color: #1a2e4a; margin: 2px 0 4px; } .mon-val small { font-size: 0.72rem; font-weight: 600; color: #718096; }
@@ -1646,8 +1647,7 @@ tbody tr:hover { background: #F7FAFC; }
 
 <!-- ACCOUNT -->
 <div class="page" id="page-account">
-  <div class="page-title">👤 إعدادات الحساب</div>
-  <div id="accAdminLink" style="display:none;margin-bottom:12px"><button class="btn btn-secondary" style="width:100%;min-height:48px" onclick="showPage('admin')">👥 إدارة المستخدمين والصلاحيات</button></div>
+  <div class="page-title">👤 إعدادات حسابي</div>
 
   <div class="account-profile-card">
     <span class="account-avatar" id="userAvatar">؟</span>
@@ -3891,7 +3891,7 @@ const HOME_CATALOG = [
   { id: 'inventory', sec: 'other', name: 'المخزن', sub: 'الأدوات والمواد', icon: '📦', avail: _any, open: () => openInventoryFeature() },
   { id: 'admin', sec: 'other', name: 'إدارة المستخدمين', sub: 'للمدير فقط (من إعدادات الحساب)', icon: '⚙️', avail: _roleIn('admin'), open: () => openSettingsRoute('users') },
   { id: 'backup', sec: 'other', name: 'النسخ الاحتياطي', sub: 'للمدير فقط', icon: '💾', avail: _roleIn('admin'), open: () => openSettingsRoute('backup') },
-  { id: 'account', sec: 'other', name: 'إعدادات الحساب', sub: 'بيانات حسابك', icon: '👤', avail: _any, open: () => openSettingsRoute('account') }
+  { id: 'account', sec: 'other', name: 'إعدادات حسابي', sub: 'بيانات حسابك', icon: '👤', avail: _any, open: () => openSettingsRoute('account') }
 ];
 const HOME_BY_ID = {}; HOME_CATALOG.forEach(e => { HOME_BY_ID[e.id] = e; });
 function _homeUid() { return currentUser && currentUser.id != null ? String(currentUser.id) : null; }
@@ -4068,8 +4068,7 @@ function applyRolePermissions() {
   const isAdminOrSupervisor = (currentUser.role === 'admin' || currentUser.role === 'supervisor');
   const isTechnician = currentUser.role === 'technician';
   // N25R49: بطاقة «الإعدادات» لكل الأدوار (داخلها: إعدادات الحساب لكل مستخدم، وإدارة المستخدمين والنسخ الاحتياطي للمدير فقط)
-  const accAdminLink = document.getElementById('accAdminLink');
-  if (accAdminLink) accAdminLink.style.display = (currentUser.role === 'admin') ? '' : 'none';
+
   // الإحصائيات (بطاقة واحدة): المدير والمشرف والقراءة فقط (الفني ممنوع). داخلها: إحصائيات الموظفين وكادر القسم للمدير والمشرف فقط، وإحصائيات الخطوط والفترة للثلاثة (الخادم يفرض القواعد نفسها)
   const statsCard = document.getElementById('svcStatsCard');
   if (statsCard) statsCard.style.display = isTechnician ? 'none' : '';

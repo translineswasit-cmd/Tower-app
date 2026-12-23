@@ -8,7 +8,7 @@
   var isAdmin = function () { try { return !!currentUser && currentUser.role === 'admin'; } catch (e) { return false; } };
   var WIN = { home: 'الرئيسية', services: 'الخدمات', form: 'إضافة كشف', records: 'السجلات', departures: 'المغادرات', pendingSync: 'المعلّقة', thermal: 'الكشف الحراري', lines: 'الخطوط', inventory: 'المخزن',
     admin: 'الإدارة', backup: 'النسخ الاحتياطي', recordsHub: 'التقارير', staffStats: 'إحصائيات الموظفين', dailyReport: 'التقرير اليومي', forms: 'النماذج الرسمية', workOrders: 'أوامر العمل', memo: 'المذكرات',
-    account: 'الحساب', homeCustom: 'تخصيص الرئيسية', settings: 'الإعدادات', account: 'إعدادات الحساب', gpsx: 'GPS', other: 'أخرى' };
+    account: 'الحساب', homeCustom: 'تخصيص الرئيسية', settings: 'الإعدادات', account: 'إعدادات حسابي', gpsx: 'GPS', other: 'أخرى' };
   var wn = function (k) { return WIN[k] || k; };
   var fmtB = function (b) { b = Number(b) || 0; if (b < 1024) return b + ' B'; if (b < 1048576) return (b / 1024).toFixed(1) + ' KB'; if (b < 1073741824) return (b / 1048576).toFixed(2) + ' MB'; return (b / 1073741824).toFixed(2) + ' GB'; };
   var fmtN = function (n) { return (Number(n) || 0).toLocaleString('en-US'); };
@@ -26,9 +26,10 @@
     view = 'menu'; title('⚙️ الإعدادات');
     var adm = isAdmin();
     body().innerHTML = '<div class="set-list" id="setMenu">' +
-      item('👤', 'إعدادات الحساب', adm ? 'حسابك، ومنه إدارة المستخدمين والصلاحيات' : 'بيانات حسابك وكلمة المرور', 'setOpenAccounts()') +
+      item('👤', 'إعدادات حسابي', 'بيانات حسابك وكلمة المرور', 'setOpenAccounts()') +
+      (adm ? item('👥', 'إدارة المستخدمين والصلاحيات', 'إضافة وحذف وتعطيل وإعادة تعيين كلمة المرور', 'setOpenUsers()') : '') +
       item('⚡', 'أداء التطبيق', 'زمن فتح النوافذ ومقترحات التحسين', 'setOpenView(\'perf\')') +
-      item('💽', 'الذاكرة والاستخدام', 'حجم البيانات والتنزيل والحدود', 'setOpenView(\'usage\')') +
+      item('💽', 'الذاكرة والاستخدام', 'حجم البيانات والحصص والتنزيل', 'setOpenView(\'usage\')') +
       item('💾', 'النسخ الاحتياطي', adm ? 'تنزيل واستعادة نسخة احتياطية' : 'للمدير فقط', 'setOpenBackup()', !adm) + '</div>';
   }
   function sub(v) { return function () { menu(); }; }
@@ -36,13 +37,14 @@
     if (typeof levelStack !== 'undefined') levelStack.push(function () { menu(); });   // زر «رجوع» بالشريط العلوي يعيد للقائمة
     view = name; title(ttl);
   }
-  // الخيار الأول يفتح حساب المستخدم نفسه؛ رابط إدارة المستخدمين يظهر للمدير داخل صفحة الحساب (accAdminLink)
+  // الخيار الأول يفتح حساب المستخدم نفسه؛ «إدارة المستخدمين والصلاحيات» بطاقة مستقلة للمدير تحته مباشرة
   root.setOpenAccounts = function () { showPage('account'); loadAccountPage(); };
+  root.setOpenUsers = function () { if (!isAdmin()) { showToast('⚠️ ما عندك صلاحية لهذي الوظيفة', 'error'); return; } showPage('admin'); };   // لوحة الأعضاء الحالية (إضافة/حذف/تعطيل/إعادة تعيين كلمة المرور)
   root.setOpenBackup = function () { if (isAdmin()) openBackupFeature(); };
   root.openSettingsRouteImpl = function (r) {
     showPage('settings'); menu();
     if (r === 'account') root.setOpenAccounts();
-    else if (r === 'users') { if (!isAdmin()) { showToast('⚠️ ما عندك صلاحية لهذي الوظيفة', 'error'); return; } root.setOpenAccounts(); showPage('admin'); }
+    else if (r === 'users') root.setOpenUsers();
     else if (r === 'backup') { if (!isAdmin()) { showToast('⚠️ ما عندك صلاحية لهذي الوظيفة', 'error'); return; } root.setOpenBackup(); }
   };
   root.setOpenView = function (v) { if (v === 'perf') { enterSub('perf', '⚡ أداء التطبيق'); perfPaint(); } else { enterSub('usage', '💽 الذاكرة والاستخدام'); usagePaint(); usageLoadServer(false); } window.scrollTo(0, 0); };
@@ -137,8 +139,15 @@
     };
   }
   function slimOff(d) {
-    if (!d || !d.meters) return null; var o = { source: String(d.source || '').slice(0, 120), fetched_at: String(d.fetched_at || '').slice(0, 40), meters: {} };
-    ['database_size', 'storage_size', 'egress'].forEach(function (k) { var m = d.meters[k]; if (m && nn(m.quantity) != null) o.meters[k] = { quantity: nn(m.quantity), unit: m.unit === 'bytes' ? 'bytes' : null, aggregation: m.aggregation ? String(m.aggregation).slice(0, 12) : null }; });
+    if (!d || !d.resources) return null;
+    var o = { source: String(d.source || '').slice(0, 140), fetched_at: String(d.fetched_at || '').slice(0, 40), plan: d.plan ? String(d.plan).slice(0, 12) : null, resources: {} };
+    ['database', 'storage', 'egress'].forEach(function (k) {
+      var r = d.resources[k]; if (!r) return;
+      o.resources[k] = { name: String(r.name || '').slice(0, 60), meter: String(r.meter || '').slice(0, 40), matched: r.matched === true, reasons: (r.reasons || []).slice(0, 8).map(function (x) { return String(x).slice(0, 40); }),
+        scope: r.scope === 'project' ? 'project' : 'organization', period: r.period === 'cycle' ? 'cycle' : 'point', variant: r.variant ? String(r.variant).slice(0, 20) : null, aggregation: r.aggregation ? String(r.aggregation).slice(0, 12) : null,
+        used_bytes: nn(r.used_bytes), quantity: nn(r.quantity), quota_bytes: nn(r.quota_bytes), quota_source: r.quota_source ? String(r.quota_source).slice(0, 140) : null, error: r.error ? String(r.error).slice(0, 40) : null,
+        catalog: r.catalog ? { unit: String(r.catalog.unit || '').slice(0, 12), kind: String(r.catalog.kind || '').slice(0, 16) } : null };
+    });
     return o;
   }
   function loadCache() {
@@ -186,44 +195,57 @@
        قاعدة/Storage: قراءة رسمية من دالة الخادم (database_size / storage_size) بوحدة bytes مؤكدة وتجميع «آخر قيمة» (حجم لحظي، نطاق المشروع) — وتُقارَن هذه القراءة الرسمية لا القياس المحلي.
        GitHub: قياس GitHub API نفسه (حجم المستودع، bytes، لحظي، المستودع نفسه).
        تنزيل التطبيق: لا يطابق أبداً (قياس التطبيق لـRPC فقط، آخر 30 يوماً متحركة، ليس دورة الفوترة الرسمية) فلا يُقارَن بحد الخطة. */
-  function officialMatch(metric) {
-    var key = metric === 'db' ? 'database_size' : metric === 'storage' ? 'storage_size' : null; if (!key) return null;
-    var d = srv.off && srv.off.st === 'ok' ? srv.off.data : (srv.fromCache ? srv.offSaved : null), m = d && d.meters && d.meters[key];
-    if (!m || m.unit !== 'bytes' || (m.aggregation !== 'last' && m.aggregation !== 'max') || !(Number(m.quantity) >= 0)) return null;
-    return { bytes: Number(m.quantity), at: d.fetched_at, source: d.source, cached: !(srv.off && srv.off.st === 'ok') };
+  /* الحصص: «حصة الخطة» تُعرض فقط حين تُرجع دالة الخادم قياساً رسمياً مطابقاً للحصة (العدّاد/الوحدة/التجميع/النطاق/الفترة/المتغيّر مُتحقَّق منها
+     بكتالوج Supabase). GitHub: حجم مستودع المصدر مقابل 1 GB «الحد الموصى به لمستودعات مصدر GitHub Pages» (توثيق GitHub). «حد المراقبة» اختياري ولا يُحتسب حصة. */
+  var GH_LIMIT = 1073741824;
+  var REASON = { unit_not_byte: 'وحدة العدّاد في الكتالوج ليست بايت', kind_not_level: 'العدّاد ليس حجماً لحظياً', display_aggregation_not_level: 'تجميع العرض في الكتالوج ليس «آخر/أقصى قيمة»', kind_not_counter: 'العدّاد ليس تراكمياً', cycle_aggregation_not_sum: 'تجميع الدورة في الكتالوج ليس مجموعاً',
+    variant_missing: 'متغيّر «غير المخزَّن مؤقتاً» غير موجود في الكتالوج', meter_not_in_catalog: 'العدّاد غير موجود في كتالوج Supabase', meter_deprecated: 'العدّاد مُهمَل في الكتالوج', cycle_day_not_set: 'لم يُضبط يوم بدء دورة الفوترة (BILLING_CYCLE_DAY) فالفترة غير معروفة', plan_not_set: 'لم تُضبط الخطة (PLAN) في أسرار الدالة',
+    quota_not_on_this_meter: 'حصة هذه الخطة معرَّفة على مقياس آخر (حجم القرص) لا على هذا العدّاد', response_aggregation_mismatch: 'تجميع رد الواجهة لا يوافق نوع الحصة' };
+  var reasonTxt = function (c) { return REASON[c] || c; };
+  function offData() { return srv.off && srv.off.st === 'ok' ? srv.off.data : (srv.fromCache ? srv.offSaved : null); }
+  function offRes(key) { var d = offData(); return d && d.resources ? d.resources[key] || null : null; }
+  var SCOPE_T = { project: 'نطاق المشروع', organization: 'نطاق المنظمة' }, PERIOD_T = { point: 'قيمة لحظية (آخر 24 ساعة)', cycle: 'من بداية دورة الفوترة' };
+  function quotaWhy(key) {
+    var r = offRes(key);
+    if (r) return r.error ? 'تعذّرت قراءة العدّاد الرسمي (' + r.error + ')' : (r.reasons || []).map(reasonTxt).join('؛ ') || 'القياس الرسمي غير مطابق للحصة';
+    if (srv.off && srv.off.st === 'not_linked') return 'المصدر الرسمي غير مربوط';
+    if (srv.off && srv.off.st === 'needs_setup') return 'المصدر الرسمي يحتاج تهيئة';
+    if (srv.off && srv.off.st === 'offline') return 'أوفلاين ولا قراءة رسمية محفوظة';
+    if (srv.off && srv.off.st === 'error') return 'تعذّرت قراءة المصدر الرسمي';
+    return 'لا قراءة رسمية متاحة';
   }
-  function planBasis(metric, used) {
-    if (metric === 'egress') return { ok: false, why: 'تنزيل التطبيق يقيسه التطبيق (RPC فقط، آخر 30 يوماً متحركة) ولا يطابق استهلاك الخطة الرسمي في المصدر والنطاق والفترة — لذلك لا يُقارَن بحد الخطة، وحد المراقبة فقط هو المعتمد هنا.' };
-    if (metric === 'github') return { ok: true, used: used, how: 'قياس GitHub API نفسه (حجم المستودع بالبايت، لحظي)' };
-    var o = officialMatch(metric);
-    if (o) return { ok: true, used: o.bytes, how: 'القياس الرسمي من Supabase (' + fmtDate(o.at) + (o.cached ? '، محفوظ' : '') + ')', official: true };
-    return { ok: false, why: 'حد الخطة محفوظ لكنه لا يُقارَن الآن: لا يوجد قياس رسمي مطابق (المصدر الرسمي غير مربوط أو غير متاح أو وحدته/فترته غير مؤكدة). المقارنة تتم بحد المراقبة إن وُجد.' };
+  function cmpBlock(limit, label, used, src, kind, usedTag) {
+    var pct = used / limit * 100, lv = pctLevel(pct), rem = limit - used;
+    return '<div class="mon-lim ' + lv + '" data-cmp="' + kind + '"><div class="mon-row"><span>' + label + '</span><b>' + fmtBh(limit) + '</b></div>' +
+      '<div class="mon-row"><span>المستخدم' + (usedTag || '') + '</span><b>' + fmtBh(used) + ' (' + (pct < 10 ? pct.toFixed(1) : Math.round(pct)) + '٪)</b></div>' +
+      '<div class="mon-row"><span>المتبقي</span><b>' + (rem >= 0 ? fmtBh(rem) : 'تجاوز بمقدار ' + fmtBh(-rem)) + '</b></div>' +
+      '<div class="mon-bar"><i class="' + lv + '" style="width:' + Math.min(100, Math.max(1, Math.round(pct))) + '%"></i></div><div class="mon-lv">' + LV_TXT[lv] + '</div><div class="set-note">' + esc(src) + '</div></div>';
+  }
+  function quotaBlockOf(r, cached) {
+    return cmpBlock(r.quota_bytes, 'حصة الخطة (رسمية)', r.used_bytes, 'المصدر: ' + (r.quota_source || '—') + ' · القياس: عدّاد Supabase «' + r.meter + '» (' + (SCOPE_T[r.scope] || '') + '، ' + (PERIOD_T[r.period] || '') + (r.variant ? '، ' + r.variant : '') + ')' + (cached ? ' · محفوظ' : ''), 'plan', ' (رسمي)');
+  }
+  function limitBlock(metric, used, L) {
+    var h = '', key = metric === 'db' ? 'database' : metric === 'storage' ? 'storage' : null, r = key ? offRes(key) : null;
+    if (metric === 'github') h += cmpBlock(GH_LIMIT, 'الحد الموصى به لـ GitHub Pages', used, 'المصدر: توثيق GitHub Pages — «لمستودعات المصدر حد موصى به 1 GB» · القياس: حجم المستودع من GitHub API (مستودع المصدر)', 'doc');
+    else if (key) {
+      if (r && r.matched) h += quotaBlockOf(r, !(srv.off && srv.off.st === 'ok'));
+      else h += '<div class="set-note" data-plan-skipped="1">⚠️ حصة الخطة الرسمية غير معروضة: ' + esc(quotaWhy(key)) + '.</div>';
+    } else h += '<div class="set-note" data-plan-skipped="1">ℹ️ هذا قياس يجريه التطبيق (RPC فقط، آخر 30 يوماً متحركة) ولا يُقارَن بحصة Egress الرسمية؛ المقارنة هنا بحد المراقبة فقط.</div>';
+    if (metric !== 'github' && L && L.watch_bytes) h += cmpBlock(Number(L.watch_bytes), 'حد المراقبة', used, 'حدّده المدير للتنبيه (ليس حدّ Supabase)', 'watch');
+    else if (metric !== 'github' && !(r && r.matched) && (!L || !L.watch_bytes) && key) h += '<div class="set-note">لا حدّ مراقبة مضبوط.</div>';
+    return h;
+  }
+  function editBlock(metric) {
+    if (metric === 'github') return '';
+    if (srv.editing !== metric) return '<button class="btn btn-secondary mon-edit" data-edit="' + metric + '" onclick="setLimitEdit(\'' + metric + '\')">🎯 ضبط حد المراقبة</button>';
+    return '<div class="mon-form" id="monForm_' + metric + '"><div class="set-note">«حد المراقبة» تنبيه اختياري تحدّده أنت، وليس حصة Supabase.</div>' +
+      '<label>الحد<span class="mon-in"><input type="number" id="monVal" min="0" step="any" inputmode="decimal" placeholder="مثال: 400"><select id="monUnit"><option value="1048576">MB</option><option value="1073741824">GB</option></select></span></label>' +
+      '<div class="upd-acts"><button class="btn btn-primary" onclick="setLimitSave(\'' + metric + '\')">حفظ</button><button class="btn btn-secondary" onclick="setLimitClear(\'' + metric + '\')">إزالة الحد</button><button class="btn btn-secondary" onclick="setLimitEdit(null)">إلغاء</button></div></div>';
   }
   function riseHtml(bytes, prev) {
     if (!prev || prev.bytes == null) return '<div class="set-note">لا قراءة سابقة للمقارنة بعد.</div>';
     var d = bytes - Number(prev.bytes), when = fmtDate(prev.at);
     return '<div class="set-note">' + (d > 0 ? '▲ ارتفع ' + fmtBh(d) : d < 0 ? '▼ انخفض ' + fmtBh(-d) : '＝ بلا تغيير') + ' عن القراءة السابقة (' + when + ': ' + fmtBh(prev.bytes) + ')</div>';
-  }
-  function limitBlock(metric, used, L) {
-    var h = '', pb = L && L.plan_bytes ? planBasis(metric, used) : null, lim = null, usedCmp = used;
-    if (pb && pb.ok) { lim = { bytes: Number(L.plan_bytes), label: 'حد الخطة', src: 'المصدر: ' + (L.plan_source || '—') + ' (مُدخَل يدوياً) · القياس المقابل: ' + pb.how }; usedCmp = pb.used; }
-    else if (L && L.watch_bytes) lim = { bytes: Number(L.watch_bytes), label: 'حد المراقبة', src: 'حدّده المدير للتنبيه (ليس حدّ Supabase)' };
-    if (pb && !pb.ok) h += '<div class="set-note" data-plan-skipped="1">⚠️ ' + esc(pb.why) + '</div>';
-    if (lim) {
-      var pct = usedCmp / lim.bytes * 100, lv = pctLevel(pct), rem = lim.bytes - usedCmp;
-      h += '<div class="mon-lim ' + lv + '" data-cmp="' + (lim.label === 'حد الخطة' ? 'plan' : 'watch') + '"><div class="mon-row"><span>' + lim.label + '</span><b>' + fmtBh(lim.bytes) + '</b></div>' +
-        '<div class="mon-row"><span>المستخدم' + (usedCmp !== used ? ' (رسمي)' : '') + '</span><b>' + fmtBh(usedCmp) + ' (' + (pct < 10 ? pct.toFixed(1) : Math.round(pct)) + '٪)</b></div>' +
-        '<div class="mon-row"><span>المتبقي</span><b>' + (rem >= 0 ? fmtBh(rem) : 'تجاوز بمقدار ' + fmtBh(-rem)) + '</b></div>' +
-        '<div class="mon-bar"><i class="' + lv + '" style="width:' + Math.min(100, Math.max(1, Math.round(pct))) + '%"></i></div><div class="mon-lv">' + LV_TXT[lv] + '</div><div class="set-note">' + esc(lim.src) + '</div></div>';
-    } else if (!pb) h += '<div class="set-note">لا حدّ مضبوط لهذا البند — يظهر الحجم المقيس فقط.</div>';
-    return h;
-  }
-  function editBlock(metric) {
-    if (srv.editing !== metric) return '<button class="btn btn-secondary mon-edit" data-edit="' + metric + '" onclick="setLimitEdit(\'' + metric + '\')">🎯 ضبط حد المراقبة</button>';
-    return '<div class="mon-form" id="monForm_' + metric + '"><label>النوع<select id="monKind"><option value="watch">حد المراقبة (تنبيه اختياري)</option>' + (metric === 'egress' ? '' : '<option value="plan">حد الخطة (مُدخَل يدوياً بمصدره)</option>') + '</select></label>' +
-      '<label>الحد<span class="mon-in"><input type="number" id="monVal" min="0" step="any" inputmode="decimal" placeholder="مثال: 400"><select id="monUnit"><option value="1048576">MB</option><option value="1073741824">GB</option></select></span></label>' +
-      '<label id="monSrcRow" style="display:none">مصدر حد الخطة<input type="text" id="monSrc" maxlength="120" placeholder="مثال: لوحة Supabase › Billing"></label>' +
-      '<div class="upd-acts"><button class="btn btn-primary" onclick="setLimitSave(\'' + metric + '\')">حفظ</button><button class="btn btn-secondary" onclick="setLimitClear(\'' + metric + '\')">إزالة الحد</button><button class="btn btn-secondary" onclick="setLimitEdit(null)">إلغاء</button></div></div>';
   }
   function card(o) {
     var h = '<div class="mon-card" data-metric="' + o.metric + '" data-state="' + o.state + '"><div class="mon-head"><span class="mon-ic">' + o.icon + '</span><b>' + o.title + '</b></div>';
@@ -253,7 +275,7 @@
       list.push(Object.assign(base('db', '🗄️', 'قاعدة بيانات Supabase'), { state: 'value', bytes: m.db.bytes, prev: m.db.prev, limits: m.db.limits, readAt: rd, cached: cached, source: 'Postgres: pg_database_size() — قياس الخادم' }));
       var st = m.storage;
       if (st.available) list.push(Object.assign(base('storage', '🗂️', 'ملفات Supabase Storage'), { state: 'value', bytes: Number(st.bytes), prev: st.prev, limits: st.limits, readAt: rd, cached: cached, source: 'جدول storage.objects — قياس الخادم', valNote: ' · ' + fmtN(st.objects) + ' ملف' }));
-      else list.push(Object.assign(base('storage', '🗂️', 'ملفات Supabase Storage'), { state: 'unavailable', msg: st.reason === 'no_storage_schema' ? 'ℹ️ لا يُستخدم Storage في هذا المشروع (لا يوجد مخطط storage) — ليس صفراً مقيساً بل غير مستخدم.' : '⚠️ تعذّرت القراءة: ليس للخادم صلاحية قراءة storage.objects', source: 'storage.objects' }));
+      else list.push(Object.assign(base('storage', '🗂️', 'ملفات Supabase Storage'), { state: 'unavailable', msg: st.reason === 'no_storage_schema' ? 'ℹ️ لا يُستخدم Storage في هذا المشروع (لا يوجد مخطط storage) — ليس صفراً مقيساً بل غير مستخدم.' : '⚠️ تعذّرت القراءة: ليس للخادم صلاحية قراءة storage.objects', source: 'storage.objects', extra: (offRes('storage') && offRes('storage').matched) ? quotaBlockOf(offRes('storage'), !(srv.off && srv.off.st === 'ok')) : '<div class="set-note" data-plan-skipped="1">⚠️ حصة الخطة الرسمية غير معروضة: ' + esc(quotaWhy('storage')) + '.</div>' }));
       if (gh && gh.kb != null) list.push(Object.assign(base('github', '🐙', 'مستودع GitHub'), { state: 'value', bytes: gh.kb * 1024, prev: m.github.prev, limits: m.github.limits, readAt: rd, cached: cached, source: 'واجهة GitHub العامة (حجم مستودع Git، ليس الصفحات المنشورة)' }));
       else if (isOffline()) list.push(Object.assign(base('github', '🐙', 'مستودع GitHub'), stateMsg('offline', null, null)));
       else list.push(Object.assign(base('github', '🐙', 'مستودع GitHub'), { state: 'error', msg: '⚠️ تعذّرت القراءة: ' + esc((gh && gh.err) || 'سبب غير معروف'), source: 'GitHub API' }));
@@ -265,26 +287,31 @@
         if (e.d30_bytes === 0) list[list.length - 1].valNote += ' · صفر مقيس: لا تنزيل مسجَّل';
       }
     }
-    list.forEach(function (c) { h += card(c); });
-    return h;
+    var sp = '', eg = ''; list.forEach(function (c) { if (c.metric === 'egress') eg += card(c); else sp += card(c); });
+    return { space: sp, egress: eg };
   }
   /* ---- المصدر الرسمي (بطاقة مستقلة) ---- */
   function officialCard() {
-    var o = srv.off, h = '<div class="mon-card" data-metric="official" data-state="' + (o ? o.st : 'loading') + '"><div class="mon-head"><span class="mon-ic">🏛️</span><b>استهلاك Supabase الرسمي</b></div>';
-    h += '<div class="set-note">هذه أرقام Supabase نفسها (من خادمك)، منفصلة تماماً عن قياس التنزيل في التطبيق أعلاه.</div>';
+    var o = srv.off, st = o ? o.st : 'loading', h = '<div class="mon-card" data-metric="official" data-state="' + st + '"><div class="mon-head"><span class="mon-ic">🏛️</span><b>استهلاك Supabase الرسمي</b></div>';
+    h += '<div class="set-note">أرقام Supabase نفسها (من دالة على خادمك)، منفصلة تماماً عن قياس التنزيل في التطبيق.</div>';
     if (!o) h += '<div class="mon-state loading">' + (isOffline() ? '📴 أوفلاين — لا يمكن قراءة المصدر الرسمي' : '⏳ جارٍ القراءة…') + '</div>';
     else if (o.st === 'offline') h += '<div class="mon-state offline">📴 أوفلاين — لا يمكن قراءة المصدر الرسمي الآن.</div>';
     else if (o.st === 'not_linked') h += '<div class="mon-state unavailable">🔌 المصدر الرسمي غير مربوط: دالة الخادم <span dir="ltr">official-usage</span> غير منشورة. يحتاج تهيئة من المالك (انظر SETUP_AR.md).</div>';
     else if (o.st === 'needs_setup') h += '<div class="mon-state unavailable">🔧 الدالة منشورة لكنها تحتاج تهيئة: ينقص ' + esc((o.missing || []).join('، ')) + '. المفتاح يُحفظ سراً على الخادم ولا يدخل التطبيق.</div>';
     else if (o.st === 'error') h += '<div class="mon-state error">⚠️ تعذّرت القراءة: ' + esc(o.why) + '</div>';
     else if (o.st === 'ok') {
-      var d = o.data, names = { database_size: 'حجم قاعدة البيانات', storage_size: 'حجم Storage', egress: 'الشبكة (Egress)' };
-      Object.keys(d.meters || {}).forEach(function (k) {
-        var m = d.meters[k], val = m.unit === 'bytes' ? fmtBh(m.quantity) : fmtN(m.quantity) + ' <span class="set-tag est">وحدة غير مؤكدة</span>';
-        h += '<div class="set-kv"><span>' + (names[k] || k) + '</span><b>' + val + '</b></div>';
+      var d = o.data;
+      ['database', 'storage', 'egress'].forEach(function (k) {
+        var r = d.resources && d.resources[k]; if (!r) return;
+        h += '<div class="off-res" data-res="' + k + '" data-matched="' + (r.matched ? '1' : '0') + '"><div class="set-kv"><span>' + esc(r.name) + '</span><b>' + (r.error ? '<span class="set-tag na">تعذّرت القراءة: ' + esc(r.error) + '</span>' : typeof r.used_bytes === 'number' ? fmtBh(r.used_bytes) : fmtN(r.quantity) + ' <span class="set-tag est">وحدة غير بايت</span>') + '</b></div>';
+        if (!r.error) {
+          if (r.matched) h += quotaBlockOf(r, false);
+          else h += '<div class="set-note" data-no-pct="1">لا نسبة رسمية: ' + esc((r.reasons || []).map(reasonTxt).join('؛ ') || 'القياس غير مطابق للحصة') + '.</div>';
+          if (r.catalog) h += '<div class="set-note">الكتالوج: وحدة «' + esc(r.catalog.unit) + '» · نوع «' + esc(r.catalog.kind) + '» · تجميع الرد «' + esc(r.aggregation || '—') + '»</div>';
+        }
+        h += '</div>';
       });
-      Object.keys(d.errors || {}).forEach(function (k) { h += '<div class="set-kv"><span>' + (names[k] || k) + '</span><b><span class="set-tag na">تعذّرت القراءة: ' + esc(d.errors[k]) + '</span></b></div>'; });
-      h += '<div class="set-note">المصدر: ' + esc(d.source) + ' · آخر قراءة: ' + fmtDate(d.fetched_at) + ' · الفترة: 30 يوماً. الواجهة الموثّقة لا تعطي وحدة القياس ولا حدّ الخطة، فلا تُحسب نسبة رسمية.</div>';
+      h += '<div class="set-note">المصدر: ' + esc(d.source) + ' · آخر قراءة: ' + fmtDate(d.fetched_at) + (d.plan ? ' · الخطة المعلنة: ' + esc(d.plan) : '') + '. الكتالوج لا يحوي حصصاً؛ الحصص من صفحة أسعار Supabase المنشورة وتُعرض نسبتها فقط عند تطابق القياس.</div>';
     }
     return h + '</div>';
   }
@@ -298,7 +325,7 @@
       if (r.status === 404 || !j) return { st: 'not_linked' };
       if (j.ok === true) return { st: 'ok', data: j };
       if (j.code === 'not_configured') return { st: 'needs_setup', missing: j.missing };
-      return { st: 'error', why: (j.code || 'http_' + r.status) + (j.errors ? ' — ' + Object.keys(j.errors).map(function (k) { return k + ':' + j.errors[k]; }).join('، ') : '') };
+      return { st: 'error', why: (j.code || 'http_' + r.status) + (j.why ? ' (' + j.why + ')' : '') + (j.errors ? ' — ' + Object.keys(j.errors).map(function (k) { return k + ':' + j.errors[k]; }).join('، ') : '') };
     } catch (e) { try { root.TMeter.end(tok, null, null, true); } catch (e2) {} return { st: isOffline() ? 'offline' : 'error', why: 'تعذّر الاتصال بالخادم' }; }
   }
   function adminTables() {
@@ -314,8 +341,10 @@
     syncSession();
     var adm = isAdmin(), h = '';
     h += '<div class="mon-top"><span>' + (srv.status === 'loading' ? '⏳ جارٍ التحديث…' : srv.at ? 'آخر تحديث: ' + fmtDate(srv.at) + (srv.fromCache ? ' (محفوظ)' : '') : adm ? 'لم تُقرأ بعد' : '') + '</span>' + (adm ? '<button class="btn btn-primary" id="setUsageRefresh" onclick="setUsageRefresh()">🔄 تحديث</button>' : '') + '</div>';
-    if (adm) h += '<div id="monCards">' + monitorCards() + officialCard() + '</div>';
+    var mc = adm ? monitorCards() : null;
+    if (adm) h += '<div id="monCards">' + mc.space + officialCard() + '</div>';
     else h += '<div class="set-sec"><h3>🗄️ الحجم والحدود</h3><p class="set-note">أحجام قاعدة البيانات والملفات والمستودع وحدودها تظهر للمدير فقط.</p></div>';
+    h += '<h3 class="mon-sec" id="dlHead">📥 تنزيل التطبيق — اليوم / 7 / 30 يوماً</h3>' + (adm ? '<div id="dlCards">' + mc.egress + '</div>' : '');
     h += '<div class="set-tabs">' + Object.keys(PERIODS).map(function (k) { return '<button class="' + (usagePeriod === k ? 'on' : '') + '" onclick="setUsagePeriod(\'' + k + '\')">' + PERIODS[k][0] + '</button>'; }).join('') + '</div>';
     var lp = localPeriod(PERIODS[usagePeriod][1]), t = lp.tot, zeroNote = lp.anyDay ? '' : '';
     h += '<div class="set-sec" id="devBlock"><h3>📱 تنزيل هذا الجهاز <span class="set-tag">يقيسه التطبيق</span></h3>' +
@@ -351,15 +380,14 @@
   root.setUsagePeriod = function (k) { usagePeriod = k; usagePaint(); };
   root.setLimitEdit = function (m) { srv.editing = m; usagePaint(); if (m) { var k = $('monKind'); if (k) k.onchange = function () { $('monSrcRow').style.display = k.value === 'plan' ? '' : 'none'; }; } };
   function limitCall(metric, bytes) {
-    var kind = ($('monKind') || {}).value || 'watch', src = ($('monSrc') || {}).value || '';
-    return csCall('app_usage_limit_set', { p_metric: metric, p_kind: kind, p_bytes: bytes, p_source: kind === 'plan' ? src : null }).then(function (r) {
+    var kind = 'watch', src = '';
+    return csCall('app_usage_limit_set', { p_metric: metric, p_kind: kind, p_bytes: bytes, p_source: null }).then(function (r) {
       if (r && r.ok === true) { srv.editing = null; showToast('✅ حُفظ', 'success'); return usageLoadServer(false); }
       showToast('❌ ' + (r && r.code === 'source_required' ? 'اكتب مصدر حد الخطة' : (r && r.code) || 'فشل الحفظ'), 'error');
     });
   }
   root.setLimitSave = function (metric) {
     var v = parseFloat(($('monVal') || {}).value), u = parseFloat(($('monUnit') || {}).value);
-    if (metric === 'egress' && ($('monKind') || {}).value === 'plan') { showToast('⚠️ تنزيل التطبيق يُقارَن بحد المراقبة فقط', 'error'); return; }
     if (!(v > 0)) { showToast('⚠️ اكتب رقماً أكبر من صفر', 'error'); return; }
     return limitCall(metric, Math.round(v * u));
   };
