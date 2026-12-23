@@ -145,7 +145,7 @@
       var r = d.resources[k]; if (!r) return;
       o.resources[k] = { name: String(r.name || '').slice(0, 60), meter: String(r.meter || '').slice(0, 40), matched: r.matched === true, reasons: (r.reasons || []).slice(0, 8).map(function (x) { return String(x).slice(0, 40); }),
         scope: r.scope === 'project' ? 'project' : 'organization', period: r.period === 'cycle' ? 'cycle' : 'point', variant: r.variant ? String(r.variant).slice(0, 20) : null, aggregation: r.aggregation ? String(r.aggregation).slice(0, 12) : null,
-        used_bytes: nn(r.used_bytes), quantity: nn(r.quantity), quota_bytes: nn(r.quota_bytes), quota_source: r.quota_source ? String(r.quota_source).slice(0, 140) : null, error: r.error ? String(r.error).slice(0, 40) : null,
+        used_bytes: nn(r.used_bytes), current_bytes: nn(r.current_bytes), used_gb_hrs: nn(r.used_gb_hrs), quota_gb_hrs: nn(r.quota_gb_hrs), quota_percent: nn(r.quota_percent), avg_bytes: nn(r.avg_bytes), basis_label: r.basis_label ? String(r.basis_label).slice(0, 90) : null, quantity: nn(r.quantity), quota_bytes: nn(r.quota_bytes), quota_source: r.quota_source ? String(r.quota_source).slice(0, 140) : null, error: r.error ? String(r.error).slice(0, 40) : null,
         catalog: r.catalog ? { unit: String(r.catalog.unit || '').slice(0, 12), kind: String(r.catalog.kind || '').slice(0, 16) } : null };
     });
     return o;
@@ -200,6 +200,7 @@
   var GH_LIMIT = 1073741824;
   var REASON = { unit_not_byte: 'وحدة العدّاد في الكتالوج ليست بايت', kind_not_level: 'العدّاد ليس حجماً لحظياً', display_aggregation_not_level: 'تجميع العرض في الكتالوج ليس «آخر/أقصى قيمة»', kind_not_counter: 'العدّاد ليس تراكمياً', cycle_aggregation_not_sum: 'تجميع الدورة في الكتالوج ليس مجموعاً',
     variant_missing: 'متغيّر «غير المخزَّن مؤقتاً» غير موجود في الكتالوج', meter_not_in_catalog: 'العدّاد غير موجود في كتالوج Supabase', meter_deprecated: 'العدّاد مُهمَل في الكتالوج', cycle_day_not_set: 'لم يُضبط يوم بدء دورة الفوترة (BILLING_CYCLE_DAY) فالفترة غير معروفة', plan_not_set: 'لم تُضبط الخطة (PLAN) في أسرار الدالة',
+    granularity_not_daily: 'الرد ليس بتجميع يومي فلا يمكن بناء متوسط الحجم اليومي', gb_hours_not_derivable: 'لا يمكن اشتقاق GB-Hrs من رد العدّاد', cycle_unit_not_gb_hours: 'وحدة الدورة في الكتالوج ليست GB-Hrs',
     quota_not_on_this_meter: 'حصة هذه الخطة معرَّفة على مقياس آخر (حجم القرص) لا على هذا العدّاد', response_aggregation_mismatch: 'تجميع رد الواجهة لا يوافق نوع الحصة' };
   var reasonTxt = function (c) { return REASON[c] || c; };
   function offData() { return srv.off && srv.off.st === 'ok' ? srv.off.data : (srv.fromCache ? srv.offSaved : null); }
@@ -207,7 +208,7 @@
   var SCOPE_T = { project: 'نطاق المشروع', organization: 'نطاق المنظمة' }, PERIOD_T = { point: 'قيمة لحظية (آخر 24 ساعة)', cycle: 'من بداية دورة الفوترة' };
   function quotaWhy(key) {
     var r = offRes(key);
-    if (r) return r.error ? 'تعذّرت قراءة العدّاد الرسمي (' + r.error + ')' : (r.reasons || []).map(reasonTxt).join('؛ ') || 'القياس الرسمي غير مطابق للحصة';
+    if (r) return r.error ? 'تعذّرت قراءة حصة العدّاد الرسمي (' + r.error + ') — الحجم الحالي ظاهر' : (r.reasons || []).map(reasonTxt).join('؛ ') || 'القياس الرسمي غير مطابق للحصة';
     if (srv.off && srv.off.st === 'not_linked') return 'المصدر الرسمي غير مربوط';
     if (srv.off && srv.off.st === 'needs_setup') return 'المصدر الرسمي يحتاج تهيئة';
     if (srv.off && srv.off.st === 'offline') return 'أوفلاين ولا قراءة رسمية محفوظة';
@@ -222,13 +223,21 @@
       '<div class="mon-bar"><i class="' + lv + '" style="width:' + Math.min(100, Math.max(1, Math.round(pct))) + '%"></i></div><div class="mon-lv">' + LV_TXT[lv] + '</div><div class="set-note">' + esc(src) + '</div></div>';
   }
   function quotaBlockOf(r, cached) {
-    return cmpBlock(r.quota_bytes, 'حصة الخطة (رسمية)', r.used_bytes, 'المصدر: ' + (r.quota_source || '—') + ' · القياس: عدّاد Supabase «' + r.meter + '» (' + (SCOPE_T[r.scope] || '') + '، ' + (PERIOD_T[r.period] || '') + (r.variant ? '، ' + r.variant : '') + ')' + (cached ? ' · محفوظ' : ''), 'plan', ' (رسمي)');
+    return cmpBlock(r.quota_bytes, 'حصة الخطة (رسمية)', r.used_bytes, 'المصدر: ' + (r.quota_source || '—') + ' · الأساس: ' + (r.basis_label || '—') + ' · القياس: عدّاد Supabase «' + r.meter + '» (' + (SCOPE_T[r.scope] || '') + '، ' + (PERIOD_T[r.period] || '') + (r.variant ? '، ' + r.variant : '') + ')' + (cached ? ' · محفوظ' : ''), 'plan', ' (رسمي)');
+  }
+  function gbhBlock(r, cached) {   // حصة Storage الرسمية بوحدة GB-Hrs: المستهلك ÷ حصة الدورة (Free = 744)
+    var pct = r.used_gb_hrs / r.quota_gb_hrs * 100, lv = pctLevel(pct), rem = r.quota_gb_hrs - r.used_gb_hrs, f = function (v) { return '<bdi dir="ltr">' + (Math.round(v * 10) / 10) + ' GB-Hrs</bdi>'; };
+    return '<div class="mon-lim ' + lv + '" data-cmp="plan" data-gbh="1"><div class="mon-row"><span>حصة الخطة (رسمية) — GB-Hrs</span><b>' + f(r.quota_gb_hrs) + '</b></div>' +
+      '<div class="mon-row"><span>المستهلك (رسمي)</span><b>' + f(r.used_gb_hrs) + ' (' + (pct < 10 ? pct.toFixed(1) : Math.round(pct)) + '٪)</b></div>' +
+      '<div class="mon-row"><span>المتبقي</span><b>' + (rem >= 0 ? f(rem) : 'تجاوز بمقدار ' + f(-rem)) + '</b></div>' +
+      '<div class="mon-bar"><i class="' + lv + '" style="width:' + Math.min(100, Math.max(1, Math.round(pct))) + '%"></i></div><div class="mon-lv">' + LV_TXT[lv] + '</div><div class="set-note">' + esc('المصدر: ' + (r.quota_source || '—') + ' · الأساس: ' + (r.basis_label || '—') + ' · القياس: عدّاد «' + r.meter + '» (نطاق المنظمة، من بداية دورة الفوترة)' + (cached ? ' · محفوظ' : '')) + '</div></div>';
   }
   function limitBlock(metric, used, L) {
     var h = '', key = metric === 'db' ? 'database' : metric === 'storage' ? 'storage' : null, r = key ? offRes(key) : null;
     if (metric === 'github') h += cmpBlock(GH_LIMIT, 'الحد الموصى به لـ GitHub Pages', used, 'المصدر: توثيق GitHub Pages — «لمستودعات المصدر حد موصى به 1 GB» · القياس: حجم المستودع من GitHub API (مستودع المصدر)', 'doc');
     else if (key) {
-      if (r && r.matched) h += quotaBlockOf(r, !(srv.off && srv.off.st === 'ok'));
+      if (key === 'storage' && r && r.matched && typeof r.avg_bytes === 'number') h += '<div class="mon-row" data-avg-storage="1"><span>متوسط Storage حتى الآن (الدورة)</span><b>' + fmtBh(r.avg_bytes) + '</b></div>';
+      if (r && r.matched) h += (typeof r.used_gb_hrs === 'number' && r.quota_gb_hrs ? gbhBlock(r, !(srv.off && srv.off.st === 'ok')) : quotaBlockOf(r, !(srv.off && srv.off.st === 'ok')));
       else h += '<div class="set-note" data-plan-skipped="1">⚠️ حصة الخطة الرسمية غير معروضة: ' + esc(quotaWhy(key)) + '.</div>';
     } else h += '<div class="set-note" data-plan-skipped="1">ℹ️ هذا قياس يجريه التطبيق (RPC فقط، آخر 30 يوماً متحركة) ولا يُقارَن بحصة Egress الرسمية؛ المقارنة هنا بحد المراقبة فقط.</div>';
     if (metric !== 'github' && L && L.watch_bytes) h += cmpBlock(Number(L.watch_bytes), 'حد المراقبة', used, 'حدّده المدير للتنبيه (ليس حدّ Supabase)', 'watch');
@@ -303,12 +312,12 @@
       var d = o.data;
       ['database', 'storage', 'egress'].forEach(function (k) {
         var r = d.resources && d.resources[k]; if (!r) return;
-        h += '<div class="off-res" data-res="' + k + '" data-matched="' + (r.matched ? '1' : '0') + '"><div class="set-kv"><span>' + esc(r.name) + '</span><b>' + (r.error ? '<span class="set-tag na">تعذّرت القراءة: ' + esc(r.error) + '</span>' : typeof r.used_bytes === 'number' ? fmtBh(r.used_bytes) : fmtN(r.quantity) + ' <span class="set-tag est">وحدة غير بايت</span>') + '</b></div>';
-        if (!r.error) {
-          if (r.matched) h += quotaBlockOf(r, false);
-          else h += '<div class="set-note" data-no-pct="1">لا نسبة رسمية: ' + esc((r.reasons || []).map(reasonTxt).join('؛ ') || 'القياس غير مطابق للحصة') + '.</div>';
-          if (r.catalog) h += '<div class="set-note">الكتالوج: وحدة «' + esc(r.catalog.unit) + '» · نوع «' + esc(r.catalog.kind) + '» · تجميع الرد «' + esc(r.aggregation || '—') + '»</div>';
-        }
+        var sz = typeof r.current_bytes === 'number' ? fmtBh(r.current_bytes) + ' <span class="set-tag est">الحجم الحالي</span>' : typeof r.used_bytes === 'number' ? fmtBh(r.used_bytes) : '<span class="set-tag na">غير متاح</span>';
+        h += '<div class="off-res" data-res="' + k + '" data-matched="' + (r.matched ? '1' : '0') + '"><div class="set-kv"><span>' + esc(r.name) + '</span><b>' + sz + '</b></div>';
+        if (r.matched) h += (k === 'storage' && typeof r.avg_bytes === 'number' ? '<div class="set-kv" data-avg-storage="1"><span>متوسط Storage حتى الآن (الدورة)</span><b>' + fmtBh(r.avg_bytes) + '</b></div>' : '') + (typeof r.used_gb_hrs === 'number' && r.quota_gb_hrs ? gbhBlock(r, false) : quotaBlockOf(r, false));
+        else if (r.error) h += '<div class="set-note" data-quota-error="1">⚠️ تعذّرت قراءة الحصة (' + esc(r.error) + ') — الحجم أعلاه لم يتأثر.</div>';
+        else h += '<div class="set-note" data-no-pct="1">لا نسبة رسمية: ' + esc((r.reasons || []).map(reasonTxt).join('؛ ') || 'القياس غير مطابق للحصة') + '.</div>';
+        if (r.catalog) h += '<div class="set-note">الكتالوج: وحدة «' + esc(r.catalog.unit) + '» · نوع «' + esc(r.catalog.kind) + '» · تجميع الرد «' + esc(r.aggregation || '—') + '»</div>';
         h += '</div>';
       });
       h += '<div class="set-note">المصدر: ' + esc(d.source) + ' · آخر قراءة: ' + fmtDate(d.fetched_at) + (d.plan ? ' · الخطة المعلنة: ' + esc(d.plan) : '') + '. الكتالوج لا يحوي حصصاً؛ الحصص من صفحة أسعار Supabase المنشورة وتُعرض نسبتها فقط عند تطابق القياس.</div>';
