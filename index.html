@@ -395,6 +395,35 @@ tbody tr:hover { background: #F7FAFC; }
 .hc-name span.hc-chip { display: inline-block; font-size: 0.68rem; background: #C6F6D5; color: #22543D; border-radius: 10px; padding: 1px 8px; margin: 0 6px; font-weight: 600; vertical-align: middle; }
 .hc-bar { position: sticky; bottom: 0; background: #F4F6F9; padding: 10px 0 max(10px, env(safe-area-inset-bottom)); display: flex; gap: 8px; flex-wrap: wrap; border-top: 1px solid #E2E8F0; }
 .hc-bar .btn { flex: 1 1 30%; min-height: 46px; }
+
+/* N25R48: زر تحديث البرنامج + لوحته + صفحة الإعدادات */
+.upd-btn { position: relative; background: rgba(255,255,255,0.16); color: #fff; border: 1px solid rgba(255,255,255,0.28); border-radius: 16px; padding: 3px 10px; font-family: inherit; font-size: 0.68rem; font-weight: 600; cursor: pointer; white-space: nowrap; min-height: 26px; }
+.upd-btn:active { background: rgba(255,255,255,0.28); }
+.upd-dot { display: none; position: absolute; top: -2px; left: -2px; width: 9px; height: 9px; border-radius: 50%; background: #F6C23E; box-shadow: 0 0 0 2px #2E4057; }
+.upd-panel { display: none; position: fixed; top: 64px; left: 12px; right: 12px; max-width: 420px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 16px; z-index: 460; box-shadow: 0 10px 32px rgba(0,0,0,0.28); }
+.upd-panel.show { display: block; }
+.upd-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.upd-head h3 { color: #2E4057; font-size: 1rem; margin: 0; }
+.upd-x { background: none; border: none; font-size: 1.2rem; color: #718096; cursor: pointer; min-width: 36px; min-height: 36px; }
+.upd-row { display: flex; justify-content: space-between; gap: 8px; font-size: 0.8rem; padding: 7px 0; border-bottom: 1px solid #EBF0F5; color: #4A5568; }
+.upd-row b { color: #1a2e4a; font-size: 0.74rem; word-break: break-all; text-align: left; }
+.upd-msg { margin: 12px 0 8px; padding: 10px 12px; border-radius: 10px; background: #EDF2F7; color: #2D3748; font-size: 0.86rem; font-weight: 600; line-height: 1.6; }
+.upd-msg.ok { background: #E6F4EA; color: #1E6B3A; } .upd-msg.warn { background: #FFF6DB; color: #7C4A03; } .upd-msg.bad { background: #FDECEC; color: #9B2C2C; }
+.upd-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; } .upd-acts .btn { flex: 1 1 40%; min-height: 44px; padding: 10px 12px; }
+.upd-note { font-size: 0.72rem; color: #718096; margin: 10px 0 0; }
+.set-list { display: grid; gap: 10px; }
+.set-item { display: flex; align-items: center; gap: 12px; background: #fff; border-radius: 12px; padding: 14px 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); cursor: pointer; border: 1px solid transparent; min-height: 64px; }
+.set-item:active { border-color: #2E4057; } .set-item.off { opacity: 0.5; cursor: not-allowed; }
+.set-item .set-ic { font-size: 1.6rem; width: 40px; text-align: center; } .set-item b { color: #1a2e4a; display: block; font-size: 0.95rem; } .set-item small { color: #718096; font-size: 0.76rem; }
+.set-sec { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+.set-sec h3 { color: #2E4057; font-size: 0.95rem; margin: 0 0 10px; padding-bottom: 8px; border-bottom: 2px solid #EBF0F5; }
+.set-kv { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; font-size: 0.82rem; border-bottom: 1px dashed #EDF2F7; color: #4A5568; } .set-kv b { color: #1a2e4a; text-align: left; }
+.set-tbl { width: 100%; border-collapse: collapse; font-size: 0.78rem; } .set-tbl th { text-align: right; color: #718096; font-weight: 600; padding: 5px 4px; border-bottom: 1px solid #E2E8F0; } .set-tbl td { padding: 5px 4px; border-bottom: 1px solid #F1F5F9; color: #2D3748; } .set-tbl td.n, .set-tbl th.n { text-align: left; white-space: nowrap; }
+.set-tag { display: inline-block; font-size: 0.66rem; padding: 1px 7px; border-radius: 10px; background: #EDF2F7; color: #4A5568; margin-inline-start: 4px; } .set-tag.est { background: #FFF6DB; color: #7C4A03; } .set-tag.na { background: #FDECEC; color: #9B2C2C; }
+.set-tabs { display: flex; gap: 6px; margin-bottom: 12px; } .set-tabs button { flex: 1; padding: 9px 4px; border: 1.5px solid #E2E8F0; background: #fff; border-radius: 10px; font-family: inherit; font-size: 0.82rem; font-weight: 600; color: #4A5568; cursor: pointer; min-height: 42px; } .set-tabs button.on { background: #2E4057; color: #fff; border-color: #2E4057; }
+.set-tip { background: #F0F7FF; border-right: 4px solid #2E4057; border-radius: 8px; padding: 9px 12px; margin: 6px 0; font-size: 0.82rem; color: #2D3748; line-height: 1.7; }
+.set-note { font-size: 0.74rem; color: #718096; line-height: 1.7; margin: 8px 0 0; }
+.set-bar { height: 8px; background: #EDF2F7; border-radius: 4px; overflow: hidden; margin-top: 3px; } .set-bar i { display: block; height: 100%; background: #2E4057; }
 </style>
 </head>
 <body>
@@ -430,6 +459,7 @@ tbody tr:hover { background: #F7FAFC; }
     </div>
     <div class="header-userrow">
       <span class="header-username" id="headerUserName">—</span>
+      <button class="upd-btn" id="updBtn" onclick="TUpdate.open()" aria-label="تحديث البرنامج">⟳ تحديث البرنامج<span class="upd-dot" id="updDot"></span></button>
       <div class="status-pill"><span class="dot green" id="statusDot"></span><span id="statusText">متصل</span></div>
     </div>
   </div>
@@ -445,6 +475,7 @@ tbody tr:hover { background: #F7FAFC; }
   </nav>
 </div>
 <div id="toast" data-dlg-keep></div>
+<div class="upd-panel" id="updPanel" data-dlg-keep role="dialog" aria-label="تحديث البرنامج"><div class="upd-head"><h3>⟳ تحديث البرنامج</h3><button class="upd-x" onclick="TUpdate.close()" aria-label="إغلاق">✕</button></div><div id="updBody"></div></div>
 
 <!-- DELETE RECORD MODAL -->
 <div class="modal-bg" id="deleteModal">
@@ -479,7 +510,7 @@ tbody tr:hover { background: #F7FAFC; }
     <div class="card" id="homeDailyReportCard" onclick="openDailyReportFeature();"><span class="icon">📅</span><span class="label">التقرير اليومي</span><span class="sublabel">الموقف اليومي للخطوط</span></div>
   </div>
   <div id="homeEmpty" class="home-empty" style="display:none">لا توجد اختصارات على الرئيسية. أضِف ما تحتاجه من «تخصيص الرئيسية».</div>
-  <div class="home-settings-row"><button class="btn btn-secondary" id="homeSettingsBtn" onclick="showPage('account');loadAccountPage();">⚙️ الإعدادات</button></div>
+  <div class="home-settings-row"><button class="btn btn-secondary" id="homeSettingsBtn" onclick="openSettings()">⚙️ الإعدادات</button></div>
 </div>
 
 <!-- SERVICES (دليل كل خدمات التطبيق) -->
@@ -1672,6 +1703,12 @@ tbody tr:hover { background: #F7FAFC; }
   </div>
 </div>
 
+<!-- SETTINGS (N25R48): يُبنى محتواه من settings.js عند الفتح -->
+<div class="page" id="page-settings">
+  <div class="page-title" id="setTitle">⚙️ الإعدادات</div>
+  <div id="setBody"></div>
+</div>
+
 <!-- HOME CUSTOMIZE (N25-R41) -->
 <div class="page" id="page-homeCustom">
   <div class="page-title">🏠 تخصيص الرئيسية</div>
@@ -1689,6 +1726,8 @@ tbody tr:hover { background: #F7FAFC; }
 </div><!-- end appRoot -->
 
 <script src="./lines-data.js"></script>
+<script src="./app-meter.js"></script>
+<script src="./app-update.js"></script>
 <script>
 const LINE_VOLTAGE = {"واسط الحرارية - الامين رقم 1 400 ك.ف":400,"واسط الحرارية - الامين رقم 2 400 ك.ف":400,"واسط الحرارية - جنوب بغداد 400 ك.ف":400,"واسط - شطرة 400 ك.ف":400,"واسط - ميسان 400 ك.ف":400,"واسط - واسط الحرارية رقم 1 400 ك.ف":400,"واسط - واسط الحرارية رقم 2 400 ك.ف":400,"الكوت القديمة - جنوب الكوت 132 ك.ف":132,"الكوت القديمة - شيخ سعد 132 ك.ف":132,"جنوب الكوت - الدجيلي 132 ك.ف":132,"الحي - رفاعي 132 ك.ف":132,"دبوني - جصان (1+2) 132 ك.ف":132,"الدجيلي - الحي 132 ك.ف":132,"شمال الصويرة - الصويرة 132 ك.ف":132,"شمال الكوت - جنوب الكوت (1+2) 132 ك.ف":132,"شمال الكوت - شيخ سعد 132 ك.ف":132,"شمال غرب الكوت - الحي (1+2) 132 ك.ف":132,"عزيزية - شمال الصويرة 132 ك.ف":132,"عزيزية - صويرة 132 ك.ف":132,"واسط - حقل الاحدب 132 ك.ف":132,"واسط - دبوني 132 ك.ف":132,"واسط - الكوت القديمة 132 ك.ف":132,"واسط - شمال الكوت رقم 3 132 ك.ف":132,"واسط - شمال الكوت (1+2) 132 ك.ف":132,"واسط - شمال غرب الكوت (1+2) 132 ك.ف":132,"واسط - شيخ سعد 132 ك.ف":132,"واسط - مركز الكوت 132 ك.ف":132,"واسط - نعمانية (1+2) 132 ك.ف":132,"واسط - نعمانية رقم 3 132 ك.ف":132,"واسط الحرارية - عزيزية (1+2) 132 ك.ف":132,"واسط الحرارية - الدبوني 132 ك.ف":132,"واسط الحرارية - نعمانية 132 ك.ف":132,"الكوت القديمة - مركز الكوت 132 ك.ف":132};
 
@@ -2227,17 +2266,22 @@ async function sbFetch(path, options = {}) {
   if (isMutating) {
     // طلبات الرفع: keepalive=true يضمن إكمال الطلب حتى لو التطبيق راح للخلفية (iOS Safari)
     // لا نستخدم AbortController هنا لأنه يتسبب بـ"Fetch is aborted"
-    return await fetch(url, { ...options, headers, keepalive: true });
+    let _t = null; try { _t = window.TMeter ? TMeter.beginRest(path) : null; } catch (e) {}
+    try { const _r = await fetch(url, { ...options, headers, keepalive: true }); try { TMeter.end(_t, _r, null, false); } catch (e) {} return _r; }
+    catch (e) { try { TMeter.end(_t, null, null, true); } catch (e2) {} throw e; }
   }
   // طلبات القراءة: نبقي الـtimeout العادي
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
+  let _t2 = null; try { _t2 = window.TMeter ? TMeter.beginRest(path) : null; } catch (e) {}
   try {
     const res = await fetch(url, { ...options, headers, signal: controller.signal });
     clearTimeout(timeoutId);
+    try { TMeter.end(_t2, res, null, false); } catch (e) {}
     return res;
   } catch (err) {
     clearTimeout(timeoutId);
+    try { TMeter.end(_t2, null, null, true); } catch (e) {}
     throw err;
   }
 }
@@ -2607,6 +2651,8 @@ function csClearToken() {
 
 // ---- نداء RPC: لا يسجّل الرمز ولا كلمات المرور. يرجع دائماً كائناً فيه ok؛ net=true عند فشل الشبكة نفسها ----
 async function csRpc(name, args, opt) {
+  let _mTok = null, _mRes = null, _mTxt = null, _mFail = false;   // N25R48: قياس الاستخدام (عدّ فقط؛ لا يغيّر الطلب)
+  try { _mTok = window.TMeter ? TMeter.begin(name, args) : null; } catch (e) {}
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), (opt && opt.timeout) || 25000);
   try {
@@ -2618,13 +2664,16 @@ async function csRpc(name, args, opt) {
       keepalive: !!(opt && opt.keepalive)
     });
     let json = null;
-    try { json = await res.json(); } catch (e) { json = null; }
+    _mRes = res;
+    try { _mTxt = await res.text(); json = JSON.parse(_mTxt); } catch (e) { json = null; }
     if (json && typeof json === 'object' && !Array.isArray(json) && typeof json.ok === 'boolean') return json;
     return { ok: false, code: res.ok ? 'bad_response' : ('http_' + res.status), http: res.status };
   } catch (e) {
+    _mFail = true;
     return { ok: false, code: 'network', net: true };
   } finally {
     clearTimeout(timer);
+    try { if (_mTok) TMeter.end(_mTok, _mRes, _mTxt, _mFail); } catch (e) {}
   }
 }
 
@@ -4047,7 +4096,7 @@ function applyRolePermissions() {
 // ========================
 // NAVIGATION
 // ========================
-const OPERATION_PAGES = ['homeCustom','form','records','departures','pendingSync','thermal','lines','inventory','admin','staffStats','dailyReport','forms','memo','backup','recordsHub','workOrders','gpsx'];
+const OPERATION_PAGES = ['settings','homeCustom','form','records','departures','pendingSync','thermal','lines','inventory','admin','staffStats','dailyReport','forms','memo','backup','recordsHub','workOrders','gpsx'];
 
 let pageStack = [];
 
@@ -4374,6 +4423,7 @@ function cancelToHome() {
 function showPage(id, btn) {
   if (window.__gpsOnly && id !== 'gpsx') { gpsxExitOnly(); return; }   // N25-R47: وضع GPS فقط لا ينتقل لبقية الأقسام
   pageNavigationRequestSeq++;
+  try { if (window.TPerf) TPerf.start(id); } catch (e) {}   // N25R48: قياس زمن فتح النافذة
   if (id === 'home') { try { homeSyncPublished(); } catch (e) {} }   // N25-R43: عند فتح الرئيسية
   try { if (typeof hubEditNavReset === 'function') hubEditNavReset(); } catch (e) {}   // v335-C6r13: طلب فتح تعديل معلّق من الأرشيف يسقط بأي تنقّل
   invalidatePrefill(); // v334: التنقّل يُبطل أي تهيئة معلّقة
@@ -10524,7 +10574,9 @@ const FEAT_MODULE_SRC = { svg: './tower-svg.js', insp: './inspection-editor.js',
   topo: './topology-admin.js',   // N25-R6: إدارة ترقيم الأبراج + مواصفات البرج
   tmap: './tower-map.js',   // N25-R34: خريطة الأبراج + التقاط موقع البرج
   omap: './offline-map.js',
-  gpsx: './gps-section.js' };   // N25-R46: قسم GPS مستقل (تجريبي): KMZ على الجهاز + تعديلات محلية   // N25-R42: خريطة واسط دون إنترنت (PMTiles محلي)
+  gpsx: './gps-section.js',   // N25-R46: قسم GPS مستقل (تجريبي): KMZ على الجهاز + تعديلات محلية   // N25-R42: خريطة واسط دون إنترنت (PMTiles محلي)
+  set: './settings.js' };   // N25R48: الإعدادات (أداء التطبيق/الذاكرة والاستخدام)
+function openSettings() { return featRun(['set'], () => openSettingsImpl(), 'set'); }
 
 const FEAT_MODULE_DEPS = { insp: ['svg'], treat: ['svg'], ladm: ['lpg'], lexp: ['hist'], thist: ['hist'] };   // v335-C6r24 (P02): سجل البرج يستخدم مُرقِّم المعالجات   // v335-C6r21 (P01-B1): التصدير يستخدم مُرقِّم السجل
 
@@ -10549,7 +10601,9 @@ function featLoadScript(name) {
   s.sp = new Promise((resolve, reject) => {
     const el = document.createElement('script');
     el.src = FEAT_MODULE_SRC[name];
+    const _pt0 = performance.now();
     el.onload = () => {
+      try { const _e = performance.getEntriesByName(el.src).pop(); if (window.TPerf) TPerf.noteModule(name, performance.now() - _pt0, !_e || _e.transferSize === 0); } catch (e) {}   // N25R48
       if (window.__featModules && window.__featModules[name]) { s.loaded = true; try { dlgScan(); } catch (e) {} resolve(); }   // v335-C5r10: نوافذ الوحدة المركَّبة للتو تدخل سجل الطبقات
       else { s.sp = null; el.remove(); reject(new Error('تعذر تهيئة الوحدة: ' + name)); }
     };

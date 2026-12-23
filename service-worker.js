@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tower-app-v335-C6r111-N25R47gps';
+const CACHE_NAME = 'tower-app-v335-C6r112-N25R48set';
 // N23: خطوط المذكرة في كاش مستقل غير مرتبط برقم الإصدار (≈1.9MB): لا تُعاد تنزيلها مع كل إصدار، وتُخزَّن عند أول استخدام للمذكرة (دون إبطاء بدء التطبيق).
 const FONT_CACHE = 'tower-memo-fonts-v1';
 
@@ -38,6 +38,8 @@ async function precacheExportLibs() {
 }
 self.addEventListener('message', (event) => {
   if (event.data === 'precache-export-libs') event.waitUntil(precacheExportLibs());
+  // N25R48: زر «تحديث البرنامج» يسأل العامل الفعّال عن رقم نسخته (الدليل الوحيد على أن التثبيت اكتمل؛ وجود الكاش وحده لا يكفي لأن تثبيتاً فاشلاً قد يترك كاشاً ناقصاً)
+  if (event.data === 'build?' && event.ports && event.ports[0]) event.ports[0].postMessage({ build: CACHE_NAME });
 });
 
 // الأساسيات الحرجة فقط: بدونها التطبيق لا يعمل offline إطلاقاً
@@ -88,7 +90,10 @@ const CRITICAL_ASSETS = [
   './lines-print.js',
   './accounts.js',
   './emergency-departures.js',
-  './work-telegram.js'
+  './work-telegram.js',
+  './app-meter.js',   // N25R48: عدّاد الاستخدام وقياس الأداء (يُحمَّل مباشرة من الصفحة)
+  './app-update.js',   // N25R48: زر «تحديث البرنامج»
+  './settings.js'   // N25R48: الإعدادات (تخزين مسبق؛ لا يُنفَّذ إلا عند الفتح)
 ];
 
 // أصول مساندة: مرغوبة لكن فشلها يجب ألا يُسقط التثبيت بالكامل
@@ -112,9 +117,15 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
       // cache:'reload' يفرض الجلب من الشبكة وتجاوز ذاكرة المتصفح
-      await Promise.all(CRITICAL_ASSETS.map(url =>
-        cache.add(new Request(url, { cache: 'reload' }))
-      ));
+      try {
+        await Promise.all(CRITICAL_ASSETS.map(url =>
+          cache.add(new Request(url, { cache: 'reload' }))
+        ));
+      } catch (err) {
+        // N25R48: تثبيت فاشل (ملف ناقص/انقطاع) لا يترك كاشاً ناقصاً؛ العامل القديم يبقى فعّالاً وكاشه سليم
+        try { await caches.delete(CACHE_NAME); } catch (e2) {}
+        throw err;
+      }
       await Promise.all(OPTIONAL_ASSETS.map(url =>
         cache.add(new Request(url, { cache: 'reload' }))
           .catch(err => console.log('Optional asset missing (non-critical):', url, err))
@@ -162,6 +173,9 @@ self.addEventListener('fetch', (event) => {
 
   // N25-R47: ملفات GPS المشتركة (فهرس/طبقة/KMZ): لا تُعترض ولا تدخل كاش التطبيق — يقرؤها GPS من الشبكة بلا كاش وسيط ويحفظها في IndexedDB (تبقى عبر التحديثات)
   if (/\/gps-data\/[^?]+(\?.*)?$/.test(url)) return;
+
+  // N25R48: فحص رقم أحدث نسخة (service-worker.js?chk=…) وواجهة GitHub العامة لحجم المستودع: دائماً من الشبكة، لا تُخزَّن ولا يُجاب عنها من الكاش
+  if (/\/service-worker\.js(\?|$)/.test(url) || url.indexOf('https://api.github.com/') === 0) return;
 
   // طلبات Supabase: لا تُعترض إطلاقاً — تذهب للشبكة مباشرة ليصل فشلها للتطبيق فيحفظ أوف لاين
   if (url.includes('supabase.co')) return;
