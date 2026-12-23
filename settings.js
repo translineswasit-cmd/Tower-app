@@ -117,10 +117,9 @@
 
   var fmtBh = function (b) { return '<bdi dir="ltr">' + fmtB(b) + '</bdi>'; };   // الأرقام والوحدات اتجاهها ثابت داخل نص عربي
   /* ---------- الذاكرة والاستخدام (شاشة المراقب) ----------
-     أربع بطاقات منفصلة في الأعلى: قاعدة Supabase · ملفات Storage · مستودع GitHub · الشبكة (تنزيل يقيسه التطبيق).
-     «الاستهلاك الرسمي من Supabase» بطاقة مستقلة لا تُخلط بالقياس. تحتها: الفترات (اليوم/7/30) وأكبر الجداول والأقسام والتفاصيل اليومية. */
+     ملخص التنزيل لكل الحسابات للمدير، ثم أحجام قاعدة البيانات والملفات والمستودع وقراءة الحصة الرسمية، ثم تفاصيل التنزيل. */
   var K_MON = 'tower_usage_monitor_v2', K_MON_OLD = 'tower_usage_monitor_v1';
-  var PERIODS = { today: ['اليوم', 1], d7: ['7 أيام', 7], d30: ['30 يوماً', 30] };
+  var PERIODS = { today: ['اليوم', 1], d7: ['آخر 7 أيام', 7], d30: ['آخر 30 يوماً', 30] };
   var isOffline = function () { return navigator.onLine === false; };
   function bagDay(ts) { return new Date(ts + 3 * 3600e3).toISOString().slice(0, 10); }
   /* التخزين المحلي للأوفلاين: ملخّص الأحجام والحدود ووقت القراءة فقط. لا أسماء حسابات ولا تفاصيلها (لا مجموع الحسابات، لا جداول، لا uid):
@@ -182,12 +181,14 @@
   var secName = function (k) { return wn(k); }, code = function (k) { return '<span dir="ltr">' + esc(k) + '</span>'; };
 
   /* ---- حالة قراءة الخادم ---- */
-  var srv = { mon: null, sum: null, gh: null, off: null, offSaved: null, at: null, status: 'idle', err: null, fromCache: false, editing: null, uh: null };
+  var srv = { mon: null, sum: null, sumError: null, gh: null, off: null, offSaved: null, at: null, status: 'idle', err: null, fromCache: false, editing: null, uh: null, generation: null, refreshing: false };
   /* تبدّل الجلسة (خروج/دخول بحساب آخر في التبويب نفسه): كل ما في ذاكرة الصفحة من بيانات المراقب (مجموع الحسابات، التفاصيل، الأحجام، الحدود) يُمسح
      قبل أي عرض أو قراءة؛ والمخزن المحلي لا يُقرأ إلا لنفس الحساب (loadCache). */
   function syncSession() {
-    var h = uhash(); if (srv.uh === h) return false;
-    srv.mon = null; srv.sum = null; srv.gh = null; srv.off = null; srv.offSaved = null; srv.at = null; srv.status = 'idle'; srv.err = null; srv.fromCache = false; srv.editing = null; srv.uh = h; return true;
+    var h = uhash(), generation = _csAuthGen;
+    if (srv.uh === h && srv.generation === generation) return;
+    Object.assign(srv, { mon: null, sum: null, sumError: null, gh: null, off: null, offSaved: null, at: null,
+      status: 'idle', err: null, fromCache: false, editing: null, uh: h, generation: generation, refreshing: false });
   }
   function pctLevel(p) { return p >= 100 ? 'over' : p >= 90 ? 'danger' : p >= 75 ? 'warn' : 'ok'; }
   var LV_TXT = { over: '⛔ تجاوز الحد', danger: '🔴 قريب جداً من الحد', warn: '🟠 يقترب من الحد', ok: '🟢 ضمن الحد' };
@@ -197,7 +198,7 @@
        تنزيل التطبيق: لا يطابق أبداً (قياس التطبيق لـRPC فقط، آخر 30 يوماً متحركة، ليس دورة الفوترة الرسمية) فلا يُقارَن بحد الخطة. */
   /* الحصص: «حصة الخطة» تُعرض فقط حين تُرجع دالة الخادم قياساً رسمياً مطابقاً للحصة (العدّاد/الوحدة/التجميع/النطاق/الفترة/المتغيّر مُتحقَّق منها
      بكتالوج Supabase). GitHub: حجم مستودع المصدر مقابل 1 GB «الحد الموصى به لمستودعات مصدر GitHub Pages» (توثيق GitHub). «حد المراقبة» اختياري ولا يُحتسب حصة. */
-  var GH_LIMIT = 1073741824;
+  var FREE_DB_REFERENCE_BYTES = 500 * 1048576, GH_LIMIT = 1073741824;
   var REASON = { unit_not_byte: 'وحدة العدّاد في الكتالوج ليست بايت', kind_not_level: 'العدّاد ليس حجماً لحظياً', display_aggregation_not_level: 'تجميع العرض في الكتالوج ليس «آخر/أقصى قيمة»', kind_not_counter: 'العدّاد ليس تراكمياً', cycle_aggregation_not_sum: 'تجميع الدورة في الكتالوج ليس مجموعاً',
     variant_missing: 'متغيّر «غير المخزَّن مؤقتاً» غير موجود في الكتالوج', meter_not_in_catalog: 'العدّاد غير موجود في كتالوج Supabase', meter_deprecated: 'العدّاد مُهمَل في الكتالوج', cycle_day_not_set: 'لم يُضبط يوم بدء دورة الفوترة (BILLING_CYCLE_DAY) فالفترة غير معروفة', plan_not_set: 'لم تُضبط الخطة (PLAN) في أسرار الدالة',
     granularity_not_daily: 'الرد ليس بتجميع يومي فلا يمكن بناء متوسط الحجم اليومي', gb_hours_not_derivable: 'لا يمكن اشتقاق GB-Hrs من رد العدّاد', cycle_unit_not_gb_hours: 'وحدة الدورة في الكتالوج ليست GB-Hrs',
@@ -212,15 +213,16 @@
     if (srv.off && srv.off.st === 'not_linked') return 'المصدر الرسمي غير مربوط';
     if (srv.off && srv.off.st === 'needs_setup') return 'المصدر الرسمي يحتاج تهيئة';
     if (srv.off && srv.off.st === 'offline') return 'أوفلاين ولا قراءة رسمية محفوظة';
+    if (srv.off && srv.off.st === 'denied') return 'رفض Supabase الوصول (403)';
     if (srv.off && srv.off.st === 'error') return 'تعذّرت قراءة المصدر الرسمي';
     return 'لا قراءة رسمية متاحة';
   }
   function cmpBlock(limit, label, used, src, kind, usedTag) {
     var pct = used / limit * 100, lv = pctLevel(pct), rem = limit - used;
     return '<div class="mon-lim ' + lv + '" data-cmp="' + kind + '"><div class="mon-row"><span>' + label + '</span><b>' + fmtBh(limit) + '</b></div>' +
-      '<div class="mon-row"><span>المستخدم' + (usedTag || '') + '</span><b>' + fmtBh(used) + ' (' + (pct < 10 ? pct.toFixed(1) : Math.round(pct)) + '٪)</b></div>' +
+      '<div class="mon-row"><span>المستخدم' + (usedTag || '') + '</span><b>' + fmtBh(used) + ' (' + (kind === 'reference' || pct < 10 ? pct.toFixed(1) : Math.round(pct)) + '٪)</b></div>' +
       '<div class="mon-row"><span>المتبقي</span><b>' + (rem >= 0 ? fmtBh(rem) : 'تجاوز بمقدار ' + fmtBh(-rem)) + '</b></div>' +
-      '<div class="mon-bar"><i class="' + lv + '" style="width:' + Math.min(100, Math.max(1, Math.round(pct))) + '%"></i></div><div class="mon-lv">' + LV_TXT[lv] + '</div><div class="set-note">' + esc(src) + '</div></div>';
+      '<div class="mon-bar"><i class="' + lv + '" style="width:' + (kind === 'reference' ? Math.min(100, pct) : Math.min(100, Math.max(1, Math.round(pct)))) + '%"></i></div><div class="mon-lv">' + LV_TXT[lv] + '</div><div class="set-note">' + esc(src) + '</div></div>';
   }
   function quotaBlockOf(r, cached) {
     return cmpBlock(r.quota_bytes, 'حصة الخطة (رسمية)', r.used_bytes, 'المصدر: ' + (r.quota_source || '—') + ' · الأساس: ' + (r.basis_label || '—') + ' · القياس: عدّاد Supabase «' + r.meter + '» (' + (SCOPE_T[r.scope] || '') + '، ' + (PERIOD_T[r.period] || '') + (r.variant ? '، ' + r.variant : '') + ')' + (cached ? ' · محفوظ' : ''), 'plan', ' (رسمي)');
@@ -233,15 +235,16 @@
       '<div class="mon-bar"><i class="' + lv + '" style="width:' + Math.min(100, Math.max(1, Math.round(pct))) + '%"></i></div><div class="mon-lv">' + LV_TXT[lv] + '</div><div class="set-note">' + esc('المصدر: ' + (r.quota_source || '—') + ' · الأساس: ' + (r.basis_label || '—') + ' · القياس: عدّاد «' + r.meter + '» (نطاق المنظمة، من بداية دورة الفوترة)' + (cached ? ' · محفوظ' : '')) + '</div></div>';
   }
   function limitBlock(metric, used, L) {
-    var h = '', key = metric === 'db' ? 'database' : metric === 'storage' ? 'storage' : null, r = key ? offRes(key) : null;
+    var h = '', r = metric === 'storage' ? offRes('storage') : null;
     if (metric === 'github') h += cmpBlock(GH_LIMIT, 'الحد الموصى به لـ GitHub Pages', used, 'المصدر: توثيق GitHub Pages — «لمستودعات المصدر حد موصى به 1 GB» · القياس: حجم المستودع من GitHub API (مستودع المصدر)', 'doc');
-    else if (key) {
-      if (key === 'storage' && r && r.matched && typeof r.avg_bytes === 'number') h += '<div class="mon-row" data-avg-storage="1"><span>متوسط Storage حتى الآن (الدورة)</span><b>' + fmtBh(r.avg_bytes) + '</b></div>';
+    else if (metric === 'db') h += cmpBlock(FREE_DB_REFERENCE_BYTES, 'مرجع الخطة المجانية', used, 'الحجم الحالي لهذا المشروع من Postgres. استهلاك دورة الفوترة يظهر في بطاقة Supabase الرسمية.', 'reference');
+    else if (metric === 'storage') {
+      if (r && r.matched && typeof r.avg_bytes === 'number') h += '<div class="mon-row" data-avg-storage="1"><span>متوسط Storage حتى الآن (الدورة)</span><b>' + fmtBh(r.avg_bytes) + '</b></div>';
       if (r && r.matched) h += (typeof r.used_gb_hrs === 'number' && r.quota_gb_hrs ? gbhBlock(r, !(srv.off && srv.off.st === 'ok')) : quotaBlockOf(r, !(srv.off && srv.off.st === 'ok')));
-      else h += '<div class="set-note" data-plan-skipped="1">⚠️ حصة الخطة الرسمية غير معروضة: ' + esc(quotaWhy(key)) + '.</div>';
+      else h += '<div class="set-note" data-plan-skipped="1">⚠️ حصة الخطة الرسمية غير معروضة: ' + esc(quotaWhy('storage')) + '.</div>';
     } else h += '<div class="set-note" data-plan-skipped="1">ℹ️ هذا قياس يجريه التطبيق (RPC فقط، آخر 30 يوماً متحركة) ولا يُقارَن بحصة Egress الرسمية؛ المقارنة هنا بحد المراقبة فقط.</div>';
     if (metric !== 'github' && L && L.watch_bytes) h += cmpBlock(Number(L.watch_bytes), 'حد المراقبة', used, 'حدّده المدير للتنبيه (ليس حدّ Supabase)', 'watch');
-    else if (metric !== 'github' && !(r && r.matched) && (!L || !L.watch_bytes) && key) h += '<div class="set-note">لا حدّ مراقبة مضبوط.</div>';
+    else if (metric !== 'github' && !(r && r.matched) && (!L || !L.watch_bytes) && metric === 'storage') h += '<div class="set-note">لا حدّ مراقبة مضبوط.</div>';
     return h;
   }
   function editBlock(metric) {
@@ -261,6 +264,7 @@
     if (o.state === 'value') {
       h += '<div class="mon-val">' + fmtBh(o.bytes) + (o.valNote ? '<small>' + o.valNote + '</small>' : '') + '</div>' + (o.extra || '') + riseHtml(o.bytes, o.prev) + limitBlock(o.metric, o.bytes, o.limits);
       h += '<div class="set-note">آخر قراءة: ' + (o.readAt ? fmtDate(o.readAt) : '—') + (o.cached ? ' <span class="set-tag est">محفوظة (ليست حيّة)</span>' : '') + ' · المصدر: ' + esc(o.source) + '</div>';
+      if (o.metric === 'db') h += adminTables();
       if (isAdmin()) h += editBlock(o.metric);
     } else h += '<div class="mon-state ' + o.state + '">' + o.msg + '</div>' + (o.extra || '') + (o.state === 'nomeasure' || o.state === 'unavailable' ? '<div class="set-note">المصدر: ' + esc(o.source || '—') + '</div>' : '');
     return h + '</div>';
@@ -296,8 +300,7 @@
         if (e.d30_bytes === 0) list[list.length - 1].valNote += ' · صفر مقيس: لا تنزيل مسجَّل';
       }
     }
-    var sp = '', eg = ''; list.forEach(function (c) { if (c.metric === 'egress') eg += card(c); else sp += card(c); });
-    return { space: sp, egress: eg };
+    return { db: card(list[0]), space: card(list[1]) + card(list[2]), egress: card(list[3]) };
   }
   /* ---- المصدر الرسمي (بطاقة مستقلة) ---- */
   function officialCard() {
@@ -307,6 +310,7 @@
     else if (o.st === 'offline') h += '<div class="mon-state offline">📴 أوفلاين — لا يمكن قراءة المصدر الرسمي الآن.</div>';
     else if (o.st === 'not_linked') h += '<div class="mon-state unavailable">🔌 المصدر الرسمي غير مربوط: دالة الخادم <span dir="ltr">official-usage</span> غير منشورة. يحتاج تهيئة من المالك (انظر SETUP_AR.md).</div>';
     else if (o.st === 'needs_setup') h += '<div class="mon-state unavailable">🔧 الدالة منشورة لكنها تحتاج تهيئة: ينقص ' + esc((o.missing || []).join('، ')) + '. المفتاح يُحفظ سراً على الخادم ولا يدخل التطبيق.</div>';
+    else if (o.st === 'denied') h += '<div class="mon-state error">رفض Supabase قراءة الحصة الرسمية (403). راجع صلاحية قراءة الفوترة للرمز في Supabase.</div>';
     else if (o.st === 'error') h += '<div class="mon-state error">⚠️ تعذّرت القراءة: ' + esc(o.why) + '</div>';
     else if (o.st === 'ok') {
       var d = o.data;
@@ -327,35 +331,53 @@
   async function officialFetch() {
     if (isOffline()) return { st: 'offline' };
     var tok = null; try { tok = root.TMeter ? root.TMeter.beginRest('functions_official_usage') : null; } catch (e) {}
+    var controller = new AbortController(), timeout = setTimeout(function () { controller.abort(); }, 15000);
     try {
-      var r = await fetch(SUPABASE_URL + '/functions/v1/official-usage', { method: 'POST', headers: { 'content-type': 'application/json', apikey: SUPABASE_KEY, authorization: 'Bearer ' + SUPABASE_KEY }, body: JSON.stringify({ token: CS_AUTH.token }) });
+      var r = await fetch(SUPABASE_URL + '/functions/v1/official-usage', { method: 'POST', headers: { 'content-type': 'application/json', apikey: SUPABASE_KEY, authorization: 'Bearer ' + SUPABASE_KEY }, body: JSON.stringify({ token: CS_AUTH.token }), signal: controller.signal });
       var txt = await r.text(); try { root.TMeter.end(tok, r, txt, false); } catch (e) {}
       var j = null; try { j = JSON.parse(txt); } catch (e) {}
       if (r.status === 404 || !j) return { st: 'not_linked' };
       if (j.ok === true) return { st: 'ok', data: j };
       if (j.code === 'not_configured') return { st: 'needs_setup', missing: j.missing };
+      if (j.code === 'upstream_failed' && Object.values(j.errors || {}).includes('upstream_denied_403')) return { st: 'denied' };
       return { st: 'error', why: (j.code || 'http_' + r.status) + (j.why ? ' (' + j.why + ')' : '') + (j.errors ? ' — ' + Object.keys(j.errors).map(function (k) { return k + ':' + j.errors[k]; }).join('، ') : '') };
     } catch (e) { try { root.TMeter.end(tok, null, null, true); } catch (e2) {} return { st: isOffline() ? 'offline' : 'error', why: 'تعذّر الاتصال بالخادم' }; }
+    finally { clearTimeout(timeout); }
   }
   function adminTables() {
     var m = srv.mon; if (!m || !m.tables) return '';
-    return '<div class="set-sec"><h3>📚 أكبر الجداول</h3><table class="set-tbl"><tr><th>الجدول</th><th class="n">حجم</th><th class="n">صفوف</th></tr>' + m.tables.map(function (t) {
-      return '<tr><td dir="ltr">' + esc(t.name) + '</td><td class="n">' + fmtBh(t.bytes) + '</td><td class="n">' + fmtN(t.rows) + (t.rows_exact ? '' : ' <span class="set-tag est">تقدير</span>') + '</td></tr>'; }).join('') + '</table><p class="set-note">أعداد الصفوف دقيقة للجداول الصغيرة وتقديرية (مُعلَّمة) للكبيرة.</p></div>';
+    var open = $('usageLargestTables') && $('usageLargestTables').open;
+    return '<details id="usageLargestTables"' + (open ? ' open' : '') + '><summary>أكبر الجداول</summary><table class="set-tbl"><tr><th>الجدول</th><th class="n">حجم</th><th class="n">صفوف</th></tr>' + m.tables.map(function (t) {
+      return '<tr><td dir="ltr">' + esc(t.name) + '</td><td class="n">' + fmtBh(t.bytes) + '</td><td class="n">' + fmtN(t.rows) + (t.rows_exact ? '' : ' <span class="set-tag est">تقدير</span>') + '</td></tr>'; }).join('') + '</table><p class="set-note">أعداد الصفوف التقديرية مبيّنة في الجدول.</p></details>';
   }
   function dayTable(rows, emptyMsg) {
     if (!rows.length) return '<p class="set-note">' + emptyMsg + '</p>';
     return '<table class="set-tbl"><tr><th>اليوم</th><th class="n">طلبات</th><th class="n">تنزيل</th></tr>' + rows.map(function (r) { return '<tr><td dir="ltr">' + esc(r.d) + '</td><td class="n">' + fmtN(r.n) + '</td><td class="n">' + fmtBh(r.b) + '</td></tr>'; }).join('') + '</table>';
   }
+  function centralUsage() {
+    var sum = srv.sum;
+    var h = '<div class="set-sec" id="allBlock"><h3>تنزيل Supabase لكل الحسابات والأجهزة</h3>';
+    if (sum && sum.first_day) {
+      h += Object.keys(PERIODS).map(function (key) {
+        return '<div class="set-kv" data-total-period="' + key + '"><span>' + PERIODS[key][0] + '</span><b>' + fmtBh(sum[key].bytes) + '</b></div>';
+      }).join('');
+    } else {
+      var message = sum ? 'لا قياسات مركزية بعد.' : srv.sumError ||
+        (isOffline() ? 'أوفلاين — تعذّرت قراءة المجموع.' : srv.refreshing ? 'جارٍ قراءة المجموع…' : 'لم يُقرأ المجموع بعد.');
+      h += '<p class="set-note">' + esc(message) + '</p>';
+    }
+    return h + '<p class="set-note">من الطلبات التي سجّلها التطبيق ورفعتها الأجهزة. بعض الأحجام تقديرية. الفترات بتوقيت بغداد.</p></div>';
+  }
   function usagePaint() {
     syncSession();
     var adm = isAdmin(), h = '';
-    h += '<div class="mon-top"><span>' + (srv.status === 'loading' ? '⏳ جارٍ التحديث…' : srv.at ? 'آخر تحديث: ' + fmtDate(srv.at) + (srv.fromCache ? ' (محفوظ)' : '') : adm ? 'لم تُقرأ بعد' : '') + '</span>' + (adm ? '<button class="btn btn-primary" id="setUsageRefresh" onclick="setUsageRefresh()">🔄 تحديث</button>' : '') + '</div>';
+    h += '<div class="mon-top"><span>' + (srv.refreshing ? '⏳ جارٍ التحديث…' : srv.at ? 'آخر تحديث: ' + fmtDate(srv.at) + (srv.fromCache ? ' (محفوظ)' : '') : adm ? 'لم تُقرأ بعد' : '') + '</span>' + (adm ? '<button class="btn btn-primary" id="setUsageRefresh" onclick="setUsageRefresh()">🔄 تحديث</button>' : '') + '</div>';
     var mc = adm ? monitorCards() : null;
-    if (adm) h += '<div id="monCards">' + mc.space + officialCard() + '</div>';
+    if (adm) h += '<div id="monCards">' + mc.db + centralUsage() + mc.space + officialCard() + '</div>';
     else h += '<div class="set-sec"><h3>🗄️ الحجم والحدود</h3><p class="set-note">أحجام قاعدة البيانات والملفات والمستودع وحدودها تظهر للمدير فقط.</p></div>';
-    h += '<h3 class="mon-sec" id="dlHead">📥 تنزيل التطبيق — اليوم / 7 / 30 يوماً</h3>' + (adm ? '<div id="dlCards">' + mc.egress + '</div>' : '');
+    h += '<h3 class="mon-sec" id="dlHead">تفاصيل التنزيل</h3>' + (adm ? '<div id="dlCards">' + mc.egress + '</div>' : '');
     h += '<div class="set-tabs">' + Object.keys(PERIODS).map(function (k) { return '<button class="' + (usagePeriod === k ? 'on' : '') + '" onclick="setUsagePeriod(\'' + k + '\')">' + PERIODS[k][0] + '</button>'; }).join('') + '</div>';
-    var lp = localPeriod(PERIODS[usagePeriod][1]), t = lp.tot, zeroNote = lp.anyDay ? '' : '';
+    var lp = localPeriod(PERIODS[usagePeriod][1]), t = lp.tot;
     h += '<div class="set-sec" id="devBlock"><h3>📱 تنزيل هذا الجهاز <span class="set-tag">يقيسه التطبيق</span></h3>' +
       '<div class="set-kv"><span>بدأ القياس المحلي</span><b>' + (lp.since ? fmtDate(lp.since) : '—') + '</b></div>' +
       (lp.anyDay ? '<div class="set-kv"><span>طلبات Supabase (' + PERIODS[usagePeriod][0] + ')</span><b>' + fmtN(t.n) + '</b></div><div class="set-kv"><span>المُنزَّل</span><b>' + (t.n === 0 ? '0 B — لا طلبات مسجَّلة في هذه الفترة' : fmtBh(t.b)) + (t.be ? ' <span class="set-tag est">منه ' + fmtBh(t.be) + ' تقدير</span>' : '') + '</b></div>' +
@@ -364,21 +386,16 @@
       '<p class="set-note">التنزيل فقط عبر طلبات Supabase (لا الرفع، ولا Auth/Storage). حجم الرد الفعلي المنقول عند توفره وإلا يُقدَّر ويُعلَّم «تقدير». هذا ليس استهلاك Supabase الرسمي.' + (lp.dropped ? ' فُقد عدّ ' + fmtN(lp.dropped) + ' طلب من الرفع المركزي لامتلاء الطابور.' : '') + '</p></div>';
     if (adm) {
       var sm = srv.sum, p = sm && sm[usagePeriod];
-      h += '<div class="set-sec" id="allBlock"><h3>🧮 كل الحسابات والأجهزة <span class="set-tag">قياس التطبيق</span></h3>';
-      if (!sm) h += '<p class="set-note">' + (srv.status === 'offline' ? '📴 أوفلاين — لا يمكن قراءة المجموع المركزي.' : srv.status === 'error' ? '⚠️ تعذّرت القراءة: ' + esc(srv.err) : srv.status === 'loading' ? '⏳ جارٍ القراءة…' : 'لم تُقرأ بعد.') + '</p>';
-      else if (!sm.first_day) h += '<p class="set-note">📭 لا قياسات مركزية بعد — لم يرفع أي جهاز قياساً.</p>';
-      else {
-        h += '<div class="set-kv"><span>طلبات Supabase (' + PERIODS[usagePeriod][0] + ')</span><b>' + fmtN(p.requests) + '</b></div><div class="set-kv"><span>المُنزَّل</span><b>' + (p.requests === 0 ? '0 B — لا نشاط مرفوع في هذه الفترة' : fmtBh(p.bytes)) + (p.bytes_est ? ' <span class="set-tag est">منه ' + fmtBh(p.bytes_est) + ' تقدير</span>' : '') + '</b></div>' +
-          '<div class="set-kv"><span>حسابات / أجهزة رفعت قياسها</span><b>' + fmtN(p.accounts) + ' / ' + fmtN(p.devices) + '</b></div><div class="set-kv"><span>طلبات فاشلة</span><b>' + fmtN(p.errors) + '</b></div>' +
-          '<p class="set-note">أقدم قياس مركزي: ' + esc(sm.first_day) + '. كل جهاز يرفع قياسه كل ≥5 دقائق أو عند ذهاب التطبيق للخلفية أو بزر «تحديث».</p>';
-      }
-      h += '</div>';
-      if (p) {
+      if (p && sm.first_day) {
+        h += '<div class="set-sec"><h3>كل الحسابات والأجهزة — ' + PERIODS[usagePeriod][0] + '</h3>' +
+          '<div class="set-kv"><span>طلبات Supabase</span><b>' + fmtN(p.requests) + '</b></div>' +
+          '<div class="set-kv"><span>المُنزَّل</span><b>' + fmtBh(p.bytes) + (p.bytes_est ? ' <span class="set-tag est">منه ' + fmtBh(p.bytes_est) + ' تقدير</span>' : '') + '</b></div>' +
+          '<div class="set-kv"><span>حسابات / أجهزة رفعت قياسها</span><b>' + fmtN(p.accounts) + ' / ' + fmtN(p.devices) + '</b></div>' +
+          '<div class="set-kv"><span>طلبات فاشلة</span><b>' + fmtN(p.errors) + '</b></div></div>';
         h += '<div class="set-sec"><h3>حسب القسم</h3>' + listTbl(p.by_section, secName, 'القسم') + '</div><div class="set-sec"><h3>حسب الـRPC</h3>' + listTbl(p.by_route, code, 'المسار') + '</div>' +
           '<div class="set-sec"><h3>حسب الجدول</h3>' + listTbl(p.by_table, code, 'الجدول') + '</div><div class="set-sec"><h3>حسب الحساب</h3>' + listTbl(p.by_account, function (k) { return esc(k); }, 'الحساب') + '</div>' +
           '<div class="set-sec" id="dailyBlock"><h3>📅 التفاصيل اليومية — ' + PERIODS[usagePeriod][0] + '</h3>' + dayTable((p.by_day || []).slice().reverse(), 'لا نشاط مرفوع في هذه الفترة.') + '</div>';
       }
-      h += adminTables();
     } else {
       h += '<div class="set-sec"><h3>حسب القسم</h3>' + listTbl(lp.sec, secName, 'القسم') + '</div><div class="set-sec"><h3>حسب الـRPC</h3>' + listTbl(lp.route, code, 'المسار') + '</div><div class="set-sec"><h3>حسب الجدول</h3>' + listTbl(lp.tbl, code, 'الجدول') + '</div>' +
         '<div class="set-sec" id="dailyBlock"><h3>📅 التفاصيل اليومية لهذا الجهاز</h3>' + dayTable(lp.days, 'لا طلبات مسجَّلة في هذه الفترة.') + '</div>' +
@@ -404,28 +421,67 @@
 
   async function usageLoadServer(force) {
     syncSession();
-    if (!isAdmin() || srv.status === 'loading') return;
-    var uh0 = srv.uh;
-    var cache = loadCache(); srv.err = null;
+    if (!isAdmin() || srv.refreshing) return;
+    var generation = srv.generation, cache = loadCache();
+    var current = function () { return generation === _csAuthGen && isAdmin(); };
+    var paint = function () { if (view === 'usage' && !srv.editing) usagePaint(); };
+    srv.sum = null; srv.sumError = null; srv.err = null;
     if (isOffline()) {
-      if (cache && cache.mon) { srv.mon = cache.mon; srv.sum = null; srv.gh = cache.gh; srv.at = cache.at; srv.offSaved = cache.off; srv.fromCache = true; } else if (srv.mon) srv.fromCache = true;   // آخر قراءة في الذاكرة تُعرض كـ«محفوظة» لا كحيّة
+      if (cache) {
+        srv.mon = cache.mon; srv.gh = cache.gh; srv.at = cache.at; srv.offSaved = cache.off; srv.fromCache = true;
+      } else if (srv.mon) srv.fromCache = true;
       srv.off = { st: 'offline' }; srv.status = 'offline';
-      if (view === 'usage') usagePaint(); return;
+      paint(); return;
     }
-    srv.status = 'loading'; if (view === 'usage') usagePaint();
-    try {
-      if (force) await root.TMeter.drain();   // يرفع قياس جهازي أولاً (لا يستدعي الخادم إن لم يكن هناك شيء)
-      var gh = await ghInfo(); if (uhash() !== uh0) return;
-      var r = await Promise.all([csCall('app_usage_monitor', { p_github_bytes: gh && gh.kb != null ? gh.kb * 1024 : null }), csCall('app_usage_summary'), officialFetch()]);
-      if (uhash() !== uh0) return;   // تبدّلت الجلسة أثناء القراءة: لا يُكتب شيء في ذاكرة الحساب الجديد
-      if (r[0].stale || r[1].stale) { srv.status = 'idle'; return; }
-      if (r[0].ok === true && r[1].ok === true) { srv.mon = r[0]; srv.sum = r[1]; srv.gh = gh; srv.at = Date.now(); srv.fromCache = false; srv.status = 'ok'; srv.off = r[2]; srv.offSaved = null; saveCache(srv.mon, gh, r[2] && r[2].st === 'ok' ? r[2].data : null); }
-      else {
-        var bad = r[0].ok !== true ? r[0] : r[1]; srv.err = accountRpcMessage(bad.code) + ' (' + (bad.code || '?') + ')'; srv.status = bad.net ? 'offline' : 'error'; srv.off = r[2];
-        if (cache && cache.mon) { srv.mon = cache.mon; srv.sum = null; srv.gh = cache.gh; srv.at = cache.at; srv.offSaved = cache.off; srv.fromCache = true; }
+    srv.refreshing = true; srv.status = 'loading'; srv.off = null;
+    paint();
+    if (force) {
+      try { await root.TMeter.drain(); } catch (e) { /* Read the already reported totals. */ }
+    }
+    if (!current()) return;
+
+    var summary = csCall('app_usage_summary').then(function (r) {
+      if (!current()) return;
+      if (r && r.ok === true) srv.sum = r;
+      else srv.sumError = r && r.net ? 'أوفلاين — تعذّرت قراءة المجموع.' : 'تعذّرت قراءة مجموع التنزيل. جرّب التحديث.';
+      paint();
+    }).catch(function () {
+      if (!current()) return;
+      srv.sumError = 'تعذّرت قراءة مجموع التنزيل. جرّب التحديث.';
+      paint();
+    });
+
+    var monitor = ghInfo().then(async function (gh) {
+      if (!current()) return;
+      var r = await csCall('app_usage_monitor', { p_github_bytes: gh && gh.kb != null ? gh.kb * 1024 : null });
+      if (!current()) return;
+      if (!r || r.ok !== true) {
+        srv.status = r && r.net ? 'offline' : 'error';
+        srv.err = accountRpcMessage(r && r.code);
+        if (cache) {
+          srv.mon = cache.mon; srv.gh = cache.gh; srv.at = cache.at; srv.offSaved = cache.off; srv.fromCache = true;
+        }
+      } else {
+        srv.mon = r; srv.gh = gh; srv.at = Date.now(); srv.fromCache = false; srv.status = 'ok'; srv.offSaved = null;
+        saveCache(r, gh, srv.off && srv.off.st === 'ok' ? srv.off.data : null);
       }
-    } catch (e) { if (uhash() !== uh0) return; srv.status = 'error'; srv.err = 'خطأ غير متوقع'; }
-    if (view === 'usage') usagePaint();
+      paint();
+    }).catch(function () {
+      if (!current()) return;
+      srv.status = 'error'; srv.err = 'خطأ غير متوقع';
+      paint();
+    });
+
+    var official = officialFetch().then(function (r) {
+      if (!current()) return;
+      srv.off = r;
+      if (r.st === 'ok' && srv.status === 'ok') saveCache(srv.mon, srv.gh, r.data);
+      paint();
+    });
+    await Promise.all([summary, monitor, official]);
+    if (!current()) return;
+    srv.refreshing = false;
+    paint();
   }
   // المالك/المستودع من عنوان الصفحة نفسها (owner.github.io/repo/) — لا قيمة ثابتة داخل الشيفرة
   function parseRepo(hostname, pathname) {
