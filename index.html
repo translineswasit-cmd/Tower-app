@@ -421,6 +421,15 @@ tbody tr:hover { background: #F7FAFC; }
 .set-tbl { width: 100%; border-collapse: collapse; font-size: 0.78rem; } .set-tbl th { text-align: right; color: #718096; font-weight: 600; padding: 5px 4px; border-bottom: 1px solid #E2E8F0; } .set-tbl td { padding: 5px 4px; border-bottom: 1px solid #F1F5F9; color: #2D3748; } .set-tbl td.n, .set-tbl th.n { text-align: left; white-space: nowrap; }
 .set-tag { display: inline-block; font-size: 0.66rem; padding: 1px 7px; border-radius: 10px; background: #EDF2F7; color: #4A5568; margin-inline-start: 4px; } .set-tag.est { background: #FFF6DB; color: #7C4A03; } .set-tag.na { background: #FDECEC; color: #9B2C2C; }
 .set-tabs { display: flex; gap: 6px; margin-bottom: 12px; } .set-tabs button { flex: 1; padding: 9px 4px; border: 1.5px solid #E2E8F0; background: #fff; border-radius: 10px; font-family: inherit; font-size: 0.82rem; font-weight: 600; color: #4A5568; cursor: pointer; min-height: 42px; } .set-tabs button.on { background: #2E4057; color: #fff; border-color: #2E4057; }
+
+/* N25R49: شاشة المراقب (الذاكرة والاستخدام) */
+.mon-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 0.78rem; color: #718096; } .mon-top .btn { min-height: 40px; padding: 6px 12px; }
+.mon-card { background: #fff; border: 1px solid #E2E8F0; border-radius: 14px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.05); } .mon-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: #1a2e4a; } .mon-ic { font-size: 1.2rem; }
+.mon-val { font-size: 1.6rem; font-weight: 800; color: #1a2e4a; margin: 2px 0 4px; } .mon-val small { font-size: 0.72rem; font-weight: 600; color: #718096; }
+.mon-lim { margin: 6px 0; padding: 8px; border-radius: 10px; background: #F7FAFC; } .mon-row { display: flex; justify-content: space-between; font-size: 0.82rem; padding: 2px 0; color: #4A5568; } .mon-row b { color: #1a2e4a; }
+.mon-bar { height: 12px; background: #E2E8F0; border-radius: 8px; overflow: hidden; margin: 6px 0 4px; } .mon-bar i { display: block; height: 100%; border-radius: 8px; background: #38A169; } .mon-bar i.warn { background: #DD6B20; } .mon-bar i.danger { background: #E53E3E; } .mon-bar i.over { background: #9B2C2C; } .mon-lv { font-size: 0.8rem; font-weight: 700; }
+.mon-state { padding: 10px; border-radius: 10px; font-size: 0.84rem; line-height: 1.6; background: #F7FAFC; color: #4A5568; } .mon-state.error { background: #FFF5F5; color: #9B2C2C; } .mon-state.offline { background: #EDF2F7; } .mon-state.unavailable { background: #FFFAF0; color: #7B341E; } .mon-state.nomeasure { background: #EBF8FF; color: #2A4365; }
+.mon-edit { width: 100%; min-height: 44px; margin-top: 8px; } .mon-form { margin-top: 8px; display: grid; gap: 8px; } .mon-form label { display: grid; gap: 4px; font-size: 0.8rem; color: #4A5568; } .mon-form input, .mon-form select { min-height: 44px; font-size: 16px; padding: 6px 8px; border: 1.5px solid #E2E8F0; border-radius: 10px; font-family: inherit; } .mon-in { display: flex; gap: 6px; } .mon-in input { flex: 1; min-width: 0; }
 .set-tip { background: #F0F7FF; border-right: 4px solid #2E4057; border-radius: 8px; padding: 9px 12px; margin: 6px 0; font-size: 0.82rem; color: #2D3748; line-height: 1.7; }
 .set-note { font-size: 0.74rem; color: #718096; line-height: 1.7; margin: 8px 0 0; }
 .set-bar { height: 8px; background: #EDF2F7; border-radius: 4px; overflow: hidden; margin-top: 3px; } .set-bar i { display: block; height: 100%; background: #2E4057; }
@@ -471,7 +480,7 @@ tbody tr:hover { background: #F7FAFC; }
   <nav>
     <button class="active" data-page="home" onclick="showPage('home',this)">🏠 الرئيسية</button>
     <button data-page="services" onclick="showPage('services',this)">🧰 الخدمات <span id="servicesNavDot" style="display:none;color:#F6C23E">●</span></button>
-    <button data-page="account" onclick="showPage('account',this);loadAccountPage();">👤 الحساب</button>
+    <button data-page="settings" onclick="openSettings()">⚙️ الإعدادات</button>
   </nav>
 </div>
 <div id="toast" data-dlg-keep></div>
@@ -528,9 +537,7 @@ tbody tr:hover { background: #F7FAFC; }
     <div class="card" id="svcStatsCard" onclick="openStatisticsHub()"><img src="icon-stats.png" class="icon-img icon-img-xl"><span class="label">الإحصائيات</span></div>
     <div class="card" id="svcFormsCard" onclick="showPage('forms');showFormsHome();"><span class="icon">📑</span><span class="label">الاستمارات</span></div>
     <div class="card" onclick="openInventoryFeature();"><span class="icon">📦</span><span class="label">المخزن</span></div>
-    <div class="card" id="svcAdminCard" onclick="showPage('admin')"><span class="icon">⚙️</span><span class="label">الإدارة</span></div>
-    <div class="card" id="svcBackupCard" onclick="openBackupFeature()"><span class="icon">💾</span><span class="label">النسخ الاحتياطي</span></div>
-    <div class="card" onclick="showPage('account');loadAccountPage();"><span class="icon">👤</span><span class="label">الحساب</span></div>
+    <div class="card" id="svcSettingsCard" onclick="openSettings()"><span class="icon">⚙️</span><span class="label">الإعدادات</span></div>
   </div>
 </div>
 
@@ -1639,7 +1646,8 @@ tbody tr:hover { background: #F7FAFC; }
 
 <!-- ACCOUNT -->
 <div class="page" id="page-account">
-  <div class="page-title">👤 الحساب</div>
+  <div class="page-title">👤 إعدادات الحساب</div>
+  <div id="accAdminLink" style="display:none;margin-bottom:12px"><button class="btn btn-secondary" style="width:100%;min-height:48px" onclick="showPage('admin')">👥 إدارة المستخدمين والصلاحيات</button></div>
 
   <div class="account-profile-card">
     <span class="account-avatar" id="userAvatar">؟</span>
@@ -3881,9 +3889,9 @@ const HOME_CATALOG = [
   { id: 'work_orders', sec: 'forms', name: 'أوراق الواجب', sub: 'تسجيل وأرشيف واجبات الفرق', icon: '📋', avail: _notTech, open: () => openWorkOrdersFeature() },
   { id: 'pending', sec: 'other', name: 'المعلّقة', sub: 'بانتظار الرفع', icon: '⏳', legacy: 'homePendingCard', avail: _any, open: () => { showPage('pendingSync'); renderPendingSyncPage(); } },
   { id: 'inventory', sec: 'other', name: 'المخزن', sub: 'الأدوات والمواد', icon: '📦', avail: _any, open: () => openInventoryFeature() },
-  { id: 'admin', sec: 'other', name: 'الإدارة', sub: 'للمدير فقط', icon: '⚙️', avail: _roleIn('admin'), open: () => showPage('admin') },
-  { id: 'backup', sec: 'other', name: 'النسخ الاحتياطي', sub: 'للمدير فقط', icon: '💾', avail: _roleIn('admin'), open: () => openBackupFeature() },
-  { id: 'account', sec: 'other', name: 'الحساب', sub: 'بيانات الحساب', icon: '👤', avail: _any, open: () => { showPage('account'); loadAccountPage(); } }
+  { id: 'admin', sec: 'other', name: 'إدارة المستخدمين', sub: 'للمدير فقط (من إعدادات الحساب)', icon: '⚙️', avail: _roleIn('admin'), open: () => openSettingsRoute('users') },
+  { id: 'backup', sec: 'other', name: 'النسخ الاحتياطي', sub: 'للمدير فقط', icon: '💾', avail: _roleIn('admin'), open: () => openSettingsRoute('backup') },
+  { id: 'account', sec: 'other', name: 'إعدادات الحساب', sub: 'بيانات حسابك', icon: '👤', avail: _any, open: () => openSettingsRoute('account') }
 ];
 const HOME_BY_ID = {}; HOME_CATALOG.forEach(e => { HOME_BY_ID[e.id] = e; });
 function _homeUid() { return currentUser && currentUser.id != null ? String(currentUser.id) : null; }
@@ -4059,12 +4067,9 @@ function hcReset() {
 function applyRolePermissions() {
   const isAdminOrSupervisor = (currentUser.role === 'admin' || currentUser.role === 'supervisor');
   const isTechnician = currentUser.role === 'technician';
-  // الإدارة: للمدير فقط
-  const adminCard = document.getElementById('svcAdminCard');
-  if (adminCard) adminCard.style.display = (currentUser.role === 'admin') ? '' : 'none';
-  // النسخ الاحتياطي: للمدير فقط (يتعامل مع كامل بيانات قاعدة البيانات)
-  const backupCard = document.getElementById('svcBackupCard');
-  if (backupCard) backupCard.style.display = (currentUser.role === 'admin') ? '' : 'none';
+  // N25R49: بطاقة «الإعدادات» لكل الأدوار (داخلها: إعدادات الحساب لكل مستخدم، وإدارة المستخدمين والنسخ الاحتياطي للمدير فقط)
+  const accAdminLink = document.getElementById('accAdminLink');
+  if (accAdminLink) accAdminLink.style.display = (currentUser.role === 'admin') ? '' : 'none';
   // الإحصائيات (بطاقة واحدة): المدير والمشرف والقراءة فقط (الفني ممنوع). داخلها: إحصائيات الموظفين وكادر القسم للمدير والمشرف فقط، وإحصائيات الخطوط والفترة للثلاثة (الخادم يفرض القواعد نفسها)
   const statsCard = document.getElementById('svcStatsCard');
   if (statsCard) statsCard.style.display = isTechnician ? 'none' : '';
@@ -4096,7 +4101,7 @@ function applyRolePermissions() {
 // ========================
 // NAVIGATION
 // ========================
-const OPERATION_PAGES = ['settings','homeCustom','form','records','departures','pendingSync','thermal','lines','inventory','admin','staffStats','dailyReport','forms','memo','backup','recordsHub','workOrders','gpsx'];
+const OPERATION_PAGES = ['settings','account','homeCustom','form','records','departures','pendingSync','thermal','lines','inventory','admin','staffStats','dailyReport','forms','memo','backup','recordsHub','workOrders','gpsx'];
 
 let pageStack = [];
 
@@ -4422,6 +4427,7 @@ function cancelToHome() {
 
 function showPage(id, btn) {
   if (window.__gpsOnly && id !== 'gpsx') { gpsxExitOnly(); return; }   // N25-R47: وضع GPS فقط لا ينتقل لبقية الأقسام
+  if (id === 'admin' && !(typeof currentUser !== 'undefined' && currentUser && currentUser.role === 'admin')) { try { showToast('⚠️ ما عندك صلاحية لهذي الوظيفة', 'error'); } catch (e) {} return; }   // N25R49: إدارة المستخدمين للمدير فقط (والخادم يرفض كذلك)
   pageNavigationRequestSeq++;
   try { if (window.TPerf) TPerf.start(id); } catch (e) {}   // N25R48: قياس زمن فتح النافذة
   if (id === 'home') { try { homeSyncPublished(); } catch (e) {} }   // N25-R43: عند فتح الرئيسية
@@ -10576,6 +10582,7 @@ const FEAT_MODULE_SRC = { svg: './tower-svg.js', insp: './inspection-editor.js',
   omap: './offline-map.js',
   gpsx: './gps-section.js',   // N25-R46: قسم GPS مستقل (تجريبي): KMZ على الجهاز + تعديلات محلية   // N25-R42: خريطة واسط دون إنترنت (PMTiles محلي)
   set: './settings.js' };   // N25R48: الإعدادات (أداء التطبيق/الذاكرة والاستخدام)
+function openSettingsRoute(r) { return featRun(['set'], () => openSettingsRouteImpl(r), 'set'); }   // N25R49: مسار موحّد: الإعدادات ← (الحساب | إدارة المستخدمين | النسخ الاحتياطي)
 function openSettings() { return featRun(['set'], () => openSettingsImpl(), 'set'); }
 
 const FEAT_MODULE_DEPS = { insp: ['svg'], treat: ['svg'], ladm: ['lpg'], lexp: ['hist'], thist: ['hist'] };   // v335-C6r24 (P02): سجل البرج يستخدم مُرقِّم المعالجات   // v335-C6r21 (P01-B1): التصدير يستخدم مُرقِّم السجل
