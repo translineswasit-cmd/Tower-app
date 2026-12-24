@@ -1736,6 +1736,7 @@ tbody tr:hover { background: #F7FAFC; }
 <script src="./lines-data.js"></script>
 <script src="./app-meter.js"></script>
 <script src="./app-update.js"></script>
+<script src="./local-copy.js"></script>
 <script>
 const LINE_VOLTAGE = {"واسط الحرارية - الامين رقم 1 400 ك.ف":400,"واسط الحرارية - الامين رقم 2 400 ك.ف":400,"واسط الحرارية - جنوب بغداد 400 ك.ف":400,"واسط - شطرة 400 ك.ف":400,"واسط - ميسان 400 ك.ف":400,"واسط - واسط الحرارية رقم 1 400 ك.ف":400,"واسط - واسط الحرارية رقم 2 400 ك.ف":400,"الكوت القديمة - جنوب الكوت 132 ك.ف":132,"الكوت القديمة - شيخ سعد 132 ك.ف":132,"جنوب الكوت - الدجيلي 132 ك.ف":132,"الحي - رفاعي 132 ك.ف":132,"دبوني - جصان (1+2) 132 ك.ف":132,"الدجيلي - الحي 132 ك.ف":132,"شمال الصويرة - الصويرة 132 ك.ف":132,"شمال الكوت - جنوب الكوت (1+2) 132 ك.ف":132,"شمال الكوت - شيخ سعد 132 ك.ف":132,"شمال غرب الكوت - الحي (1+2) 132 ك.ف":132,"عزيزية - شمال الصويرة 132 ك.ف":132,"عزيزية - صويرة 132 ك.ف":132,"واسط - حقل الاحدب 132 ك.ف":132,"واسط - دبوني 132 ك.ف":132,"واسط - الكوت القديمة 132 ك.ف":132,"واسط - شمال الكوت رقم 3 132 ك.ف":132,"واسط - شمال الكوت (1+2) 132 ك.ف":132,"واسط - شمال غرب الكوت (1+2) 132 ك.ف":132,"واسط - شيخ سعد 132 ك.ف":132,"واسط - مركز الكوت 132 ك.ف":132,"واسط - نعمانية (1+2) 132 ك.ف":132,"واسط - نعمانية رقم 3 132 ك.ف":132,"واسط الحرارية - عزيزية (1+2) 132 ك.ف":132,"واسط الحرارية - الدبوني 132 ك.ف":132,"واسط الحرارية - نعمانية 132 ك.ف":132,"الكوت القديمة - مركز الكوت 132 ك.ف":132};
 
@@ -2229,6 +2230,8 @@ async function dataApiFetch(q, method, options) {
   const prefer = String((options.headers && (options.headers.Prefer || options.headers.prefer)) || '');
   let name, args, mutating = false, wantRows = false;
   if (method === 'GET') {
+    // N25R50: النسخة المحلية أولاً (إن نُزّل هذا الجدول لهذا الحساب)؛ لا انتظار للخادم. null = لا يمكن الإجابة محلياً ⇒ المسار الحالي كما هو
+    if (window.LCopy) { try { const lr = await window.LCopy.read(q); if (lr) return lr; } catch (e) {} }
     name = 'app_data_read';
     args = { p_table: q.table, p_select: q.select, p_filters: q.filters, p_order: q.order, p_limit: q.limit, p_offset: q.offset };
   } else {
@@ -2254,6 +2257,7 @@ async function dataApiFetch(q, method, options) {
   if (r.stale) { const e = new Error('session_changed'); e.stale = true; throw e; }
   if (r.net) throw new TypeError('Failed to fetch');
   if (r.ok !== true) return dataApiResponse(dataApiStatus(r.code, r.http), { code: r.code || 'failed', message: r.code || 'failed', state: r.state || null });
+  if (mutating && window.LCopy) { try { window.LCopy.afterWrite(q, method); } catch (e) {} }   // N25R50: علامة «كتابة حديثة» فتُسحب التغييرات من الخادم
   if (method === 'GET') return dataApiResponse(200, Array.isArray(r.rows) ? r.rows : []);
   if (method === 'POST') return dataApiResponse(201, wantRows ? (r.rows || []) : '');
   if (method === 'PATCH' && wantRows) return dataApiResponse(200, r.rows || []);
@@ -2659,6 +2663,9 @@ function csClearToken() {
 
 // ---- نداء RPC: لا يسجّل الرمز ولا كلمات المرور. يرجع دائماً كائناً فيه ok؛ net=true عند فشل الشبكة نفسها ----
 async function csRpc(name, args, opt) {
+  // N25R50: قراءات RPC المخزّنة: من النسخة المحلية أولاً (لا انتظار للخادم)، وعند فشل الشبكة آخر نسخة محفوظة لنفس الطلب
+  const _lc = window.LCopy && window.LCopy.isRpcRead(name) ? window.LCopy : null;
+  if (_lc && !(opt && opt.__lc)) { try { const hit = await _lc.rpcFirst(name, args); if (hit) return hit; } catch (e) {} }
   let _mTok = null, _mRes = null, _mTxt = null, _mFail = false;   // N25R48: قياس الاستخدام (عدّ فقط؛ لا يغيّر الطلب)
   try { _mTok = window.TMeter ? TMeter.begin(name, args) : null; } catch (e) {}
   const ctrl = new AbortController();
@@ -2674,10 +2681,14 @@ async function csRpc(name, args, opt) {
     let json = null;
     _mRes = res;
     try { _mTxt = await res.text(); json = JSON.parse(_mTxt); } catch (e) { json = null; }
-    if (json && typeof json === 'object' && !Array.isArray(json) && typeof json.ok === 'boolean') return json;
+    if (json && typeof json === 'object' && !Array.isArray(json) && typeof json.ok === 'boolean') {
+      try { if (window.LCopy) { if (_lc) { if (json.ok === true) _lc.rpcSave(name, args, json); } else if (json.ok === true) window.LCopy.rpcWrote(name); } } catch (e) {}
+      return json;
+    }
     return { ok: false, code: res.ok ? 'bad_response' : ('http_' + res.status), http: res.status };
   } catch (e) {
     _mFail = true;
+    if (_lc) { try { const fb = await _lc.rpcFallback(name, args); if (fb) return fb; } catch (e2) {} }
     return { ok: false, code: 'network', net: true };
   } finally {
     clearTimeout(timer);
@@ -2697,6 +2708,7 @@ const CS_AUTH_MSG = {
 function csAuthLost(code) {
   if (_csHandlingAuthLoss) return;
   _csHandlingAuthLoss = true;
+  try { if (code === 'inactive' && window.LCopy && currentUser) window.LCopy.purgeAccount(currentUser.id); } catch (e) {}   // N25R50: حساب مُعطّل ⇒ تُحذف نسخته المحلية
   try {
     if (typeof currentUser !== 'undefined' && currentUser) {
       showToast('⚠️ ' + (CS_AUTH_MSG[code] || CS_AUTH_MSG.invalid_session), 'error');
@@ -3645,7 +3657,7 @@ const QUEUE_KEY = 'tower_queue';
 // ========================
 document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('f_inspection_date').value = new Date().toISOString().split('T')[0];
-  window.addEventListener('online', () => { updateStatus(true); syncAllQueues(); try { homeSyncPublished(true); } catch (e) {} });
+  window.addEventListener('online', () => { updateStatus(true); syncAllQueues(); try { homeSyncPublished(true); } catch (e) {} try { sessionRenewSoon(); } catch (e) {} });
   window.addEventListener('offline', () => updateStatus(false));
   updateStatus(navigator.onLine);
   try { opsMigrateOldQueues(); } catch (e) { console.error('[tower-app] ops init', e); }   // v335-C4: ترحيل آمن للطوابير القديمة قبل أي مزامنة (واجهة الرصد تُركَّب عند تحميل محرر الكشف)
@@ -3664,7 +3676,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // العودة للتطبيق بعد تصغيره: نحاول الرفع فوراً.
   // على iOS يُجمَّد المؤقّت (setInterval) عند تصغير التطبيق، فحدث visibilitychange هو الضمانة الحقيقية
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { updateStatus(navigator.onLine); updatePendingBadge(); syncAllQueues(); }
+    if (document.visibilityState === 'visible') { updateStatus(navigator.onLine); updatePendingBadge(); syncAllQueues(); try { sessionRenewSoon(); } catch (e) {} }
   });
 
   // تحذير قبل إغلاق التطبيق وفيه بيانات لم تُرفع بعد (حماية أخيرة من فقدانها)
@@ -3734,6 +3746,27 @@ function gpsxExitOnly() { window.__gpsOnly = false; document.body.classList.remo
 
 // تتحقق من أن الحساب المحفوظ بالجلسة لسه موجود ومفعّل، وتصحّح الدور من قاعدة البيانات.
 // بدونها كان يكفي تعديل التخزين المحلي يدوياً لرفع الصلاحية لمدير داخل الواجهة.
+// N25R50: تجديد الجلسة تلقائياً عند الاتصال (بحد أقصى مرة كل ساعة). لا يمسح شيئاً ولا يعيد تنزيل الأرشيف: النسخة المحلية مفتاحها رقم الحساب لا الرمز.
+// N25R50: هل تُخدَّم قراءة هذا الجدول من النسخة المحلية (فتُغني عن فحص الاتصال)؟
+function lcOffOK(t) { try { return !!(window.LCopy && window.LCopy.canServe && window.LCopy.canServe(t)); } catch (e) { return false; } }
+let _sessRenewAt = 0;
+function sessionRenewSoon() {
+  if (!currentUser || !CS_AUTH.token || navigator.onLine === false) return;
+  if (Date.now() - _sessRenewAt < 3600e3) return;
+  _sessRenewAt = Date.now(); revalidateSession().then(csRenewTokenIfNear).catch(() => {});
+}
+// N25R50: تمديد صلاحية الرمز نفسه (دالة SQL84 app_session_renew) عند بقاء أقل من 10 أيام؛ لا رمز جديد ولا كلمة مرور. غياب الدالة أو فشلها لا يؤثر على شيء.
+async function csRenewTokenIfNear() {
+  try {
+    if (!currentUser || !CS_AUTH.token || navigator.onLine === false) return;
+    const exp = CS_AUTH.expires ? Date.parse(CS_AUTH.expires) : NaN;
+    if (!isNaN(exp) && exp - Date.now() > 10 * 86400e3) return;
+    const tok = CS_AUTH.token, gen = _csAuthGen;
+    const r = await csRpc('app_session_renew', { p_token: tok });
+    if (gen !== _csAuthGen || CS_AUTH.token !== tok) return;
+    if (r && r.ok === true && r.expires_at) csStoreToken(tok, r.expires_at, CS_AUTH.uid);
+  } catch (e) {}
+}
 async function revalidateSession() {
   if (!currentUser || !currentUser.id) return;
   if (!CS_AUTH.token) { logout(true); return; }
@@ -3744,7 +3777,8 @@ async function revalidateSession() {
   if (r.ok === true && r.profile) {
     const u = r.profile;
     const changed = currentUser.role !== u.role || currentUser.can_manage_inventory !== !!u.can_manage_inventory;
-    currentUser = { ...currentUser, username: u.username, full_name: u.full_name, role: u.role, department: u.department, phone: u.phone, can_manage_inventory: !!u.can_manage_inventory };
+    currentUser = { ...currentUser, username: u.username, full_name: u.full_name, role: u.role, department: u.department, phone: u.phone, can_manage_inventory: !!u.can_manage_inventory, _ts: Date.now() };   // N25R50: بقاء الدخول: نافذة الثلاثين يوماً تتجدد مع كل تحقق ناجح (استخدام فعلي)
+    if (changed) { try { if (window.LCopy) window.LCopy.onRoleChange(); } catch (e) {} }   // N25R50: تغيّرت الصلاحية ⇒ تُمسح النسخة وتُنزَّل من جديد بالصلاحية الجديدة
     localStorage.setItem(SESSION_KEY, JSON.stringify(currentUser));
     if (changed) { try { applyRolePermissions(); } catch(e) { console.warn('[tower-app] فشل تحديث صلاحيات الواجهة بعد إعادة التحقق من الجلسة', e); } }
     return;
@@ -3797,6 +3831,7 @@ async function doLogin() {
 }
 
 function enterApp() {
+  try { if (window.LCopy && currentUser && currentUser.id != null) window.LCopy.onLogin(currentUser.id); } catch (e) {}   // N25R50: نسخة الحساب نفسه تبقى؛ نسخ الحسابات الأخرى تُحذف
   window.__gpsOnly = false; document.body.classList.remove('gpsx-only');
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('appRoot').style.display = 'block';
@@ -3821,6 +3856,7 @@ function enterApp() {
 }
 
 function logout(skipServer) {
+  try { if (window.LCopy) window.LCopy.onLogout(); } catch (e) {}   // N25R50: النسخة تبقى مخزّنة لحسابها لكنها لا تُقرأ بلا جلسة نفس الحساب
   if (typeof memoSessionEnd === 'function') memoSessionEnd();   // معاينة المذكرة المفتوحة لا تبقى بعد الخروج
   const tok = CS_AUTH.token;
   if (tok && !skipServer) { csRpc('app_logout', { p_token: tok }); } // أفضل جهد: يلغي الجلسة بالخادم (لو تعذّر الاتصال تنتهي بانتهاء صلاحيتها)
@@ -8147,7 +8183,7 @@ async function searchOlderRecords() {
   const dateFrom = document.getElementById('filterDateFrom').value;
   const dateTo = document.getElementById('filterDateTo').value;
   if (!dateFrom && !dateTo) { showToast('⚠️ حدد تاريخ "من" على الأقل للبحث الموسّع', 'error'); return; }
-  if (!navigator.onLine) { showToast('⚠️ البحث الموسّع يحتاج اتصال بالإنترنت', 'error'); return; }
+  if (!navigator.onLine && !lcOffOK('inspections')) { showToast('⚠️ البحث الموسّع يحتاج اتصال بالإنترنت (أو تنزيل البيانات محلياً)', 'error'); return; }   // N25R50: مع النسخة المحلية يعمل الأرشيف كله بلا اتصال
 
   const tbody = document.getElementById('recordsBody');
   if (tbody) tbody.innerHTML = '<tr><td colspan="24" class="empty-state">⏳ جاري البحث بكل الأرشيف...</td></tr>';

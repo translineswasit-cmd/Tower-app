@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tower-app-v335-C6r113-N25R49fix6';
+const CACHE_NAME = 'tower-app-v335-C6r113-N25R50localcopy5';
 // N23: خطوط المذكرة في كاش مستقل غير مرتبط برقم الإصدار (≈1.9MB): لا تُعاد تنزيلها مع كل إصدار، وتُخزَّن عند أول استخدام للمذكرة (دون إبطاء بدء التطبيق).
 const FONT_CACHE = 'tower-memo-fonts-v1';
 
@@ -93,6 +93,7 @@ const CRITICAL_ASSETS = [
   './work-telegram.js',
   './app-meter.js',   // N25R48: عدّاد الاستخدام وقياس الأداء (يُحمَّل مباشرة من الصفحة)
   './app-update.js',   // N25R48: زر «تحديث البرنامج»
+  './local-copy.js',   // N25R50: النسخة المحلية (تُحمَّل مباشرة من الصفحة)
   './settings.js'   // N25R48: الإعدادات (تخزين مسبق؛ لا يُنفَّذ إلا عند الفتح)
 ];
 

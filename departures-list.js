@@ -71,7 +71,7 @@ async function depIndexLoad() {
   const still = () => gen === _csAuthGen && tok === CS_AUTH.token && currentUser && String(currentUser.id) === String(uid) && my === _depIdx.req;
   const fail = (code) => { _depIdx.loading = false; _depIdx.error = code; };
   try {
-    if (!navigator.onLine) throw new Error('offline');
+    if (!navigator.onLine && !(typeof lcOffOK === 'function' && lcOffOK('emergency_departures'))) throw new Error('offline');   // النسخة المحلية تخدم السجل دون إنترنت
     const r = await csCall('app_departure_index', {});
     if (!still()) return;   // another account / purge / newer request owns the state now
     if (!r) throw new Error('error');

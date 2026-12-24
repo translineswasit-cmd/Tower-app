@@ -29,6 +29,7 @@
       item('👤', 'إعدادات حسابي', 'بيانات حسابك وكلمة المرور', 'setOpenAccounts()') +
       (adm ? item('👥', 'إدارة المستخدمين والصلاحيات', 'إضافة وحذف وتعطيل وإعادة تعيين كلمة المرور', 'setOpenUsers()') : '') +
       item('⚡', 'أداء التطبيق', 'زمن فتح النوافذ ومقترحات التحسين', 'setOpenView(\'perf\')') +
+      item('📲', 'تحميل البيانات محلياً', 'نسخة محلية للعمل بلا إنترنت وتحديثها', 'setOpenView(\'lcopy\')') +
       item('💽', 'الذاكرة والاستخدام', 'حجم البيانات والحصص والتنزيل', 'setOpenView(\'usage\')') +
       item('💾', 'النسخ الاحتياطي', adm ? 'تنزيل واستعادة نسخة احتياطية' : 'للمدير فقط', 'setOpenBackup()', !adm) + '</div>';
   }
@@ -47,7 +48,7 @@
     else if (r === 'users') root.setOpenUsers();
     else if (r === 'backup') { if (!isAdmin()) { showToast('⚠️ ما عندك صلاحية لهذي الوظيفة', 'error'); return; } root.setOpenBackup(); }
   };
-  root.setOpenView = function (v) { if (v === 'perf') { enterSub('perf', '⚡ أداء التطبيق'); perfPaint(); } else { enterSub('usage', '💽 الذاكرة والاستخدام'); usagePaint(); usageLoadServer(false); } window.scrollTo(0, 0); };
+  root.setOpenView = function (v) { if (v === 'lcopy') { enterSub('lcopy', '📲 تحميل البيانات محلياً'); body().innerHTML = '<div id="lcHost"></div>'; if (root.LCopy) root.LCopy.mountUI($('lcHost')); return; } if (v === 'perf') { enterSub('perf', '⚡ أداء التطبيق'); perfPaint(); } else { enterSub('usage', '💽 الذاكرة والاستخدام'); usagePaint(); usageLoadServer(false); } window.scrollTo(0, 0); };
   root.openSettingsImpl = function () { showPage('settings'); menu(); window.scrollTo(0, 0); };
 
   /* ---------- أداء التطبيق ---------- */

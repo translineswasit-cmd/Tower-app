@@ -326,13 +326,13 @@ async function selectLine(key) {
   if (S.sel) { const L = S.lineByKey.get(S.sel); if (L && !L.local) await ensureLine(L); fit(); } else fitAll(); requestDraw();
 }
 async function ensureLine(L) {
-  if (L.local) return true; if (navigator.onLine === false) { msg('ملف هذا الخط غير محمّل؛ اتصل بالإنترنت ثم اخترْه، أو استعمل «تحميل الخريطة أوفلاين» وأنت متصل.', 'gxw'); return false; }
+  if (L.local) return true; if (S.omBusy) return false; if (navigator.onLine === false) { msg('ملف هذا الخط غير محمّل؛ اتصل بالإنترنت ثم اخترْه، أو استعمل «تحميل الخريطة أوفلاين» وأنت متصل.', 'gxw'); return false; }
   msg('⏳ جاري تنزيل ملف الخط…'); const o = await syncFiles([L.file]);
   if (o.err.length) { msg('❌ ' + o.err.join(' · '), 'gxe'); return false; } msg(''); paintAll(); return true;
 }
 function paintAll() { paintData(); paintLineSelect(); paintLineInfo(); paintSheet(); paintNear(); requestDraw(); }
 async function doSync(manual) {
-  if (S.syncing) return; S.syncing = true; setSync('busy', 'جاري فحص المستودع…');
+  if (S.syncing || S.omBusy) return; S.syncing = true; setSync('busy', 'جاري فحص المستودع…');
   try {
     const r = await syncIndex();
     if (r.offline || r.net) setSync('off', 'غير متصل بالمستودع — تُعرض البيانات المحفوظة على الجهاز');
@@ -624,26 +624,63 @@ async function basemapStep(idx) {
   await o.init(); const cur = o.state().cur; if (cur && man.sha256 && cur.sha256 === man.sha256) return { ok: true, same: true, man };
   await o.download({ manifest: man }); return { ok: true, man };
 }
-async function downloadOffline() {
-  if (S.omBusy) return; if (navigator.onLine === false) { offMsg('يلزم اتصال بالإنترنت لتنزيل الخريطة والخطوط (مرة واحدة). بعدها يعمل GPS دون إنترنت.', 'gxw'); return; }
+async function downloadOffline(onProgress) {
+  if (S.omBusy || S.syncing) return { ok: false, code: 'busy' };
+  const account = accountKey();
+  const notify = (text, cls) => { offMsg(text, cls); if (typeof onProgress === 'function') onProgress(text); };
+  if (navigator.onLine === false) { offMsg('يلزم اتصال بالإنترنت لتنزيل الخريطة والخطوط (مرة واحدة). بعدها يعمل GPS دون إنترنت.', 'gxw'); return { ok: false, code: 'offline' }; }
   S.omBusy = true; const btn = el('gxOffBtn'); if (btn) btn.disabled = true; bar(0.02);
   try {
-    offMsg('⏳ فحص الفهرس…'); const r = await syncIndex();
+    notify('⏳ فحص فهرس GPS…'); await loadAll(); const r = await syncIndex();
     if (!r.ok) throw new Error(r.none ? 'لا يوجد فهرس منشور في المستودع بعد (gps-data/index.json)' : r.bad ? 'ملف منشور غير صالح: ' + r.bad : r.http ? 'المستودع ردّ بـ HTTP ' + r.http : 'تعذّر الاتصال بالمستودع');
     await loadAll(); rebuildEff(); const idx = S.index.idx, pend = new Set(S.pendSpecs.map(s => s.file)), list = idx.files.map(f => f.file).filter(f => !pend.has(f));
-    const o = await syncFiles(list, (i, n, f) => { bar(0.05 + 0.45 * i / n); offMsg('⏳ الخطوط: ' + i + ' / ' + n); }); if (o.err.length) throw new Error(o.err.join(' · '));
+    const o = await syncFiles(list, (i, n, f) => { bar(0.05 + 0.45 * i / n); notify('⏳ ملفات GPS: ' + i + ' / ' + n); }); if (o.err.length) throw new Error(o.err.join(' · '));
+    const verified = idx.files.filter(spec => {
+      const f = S.files.get(spec.file);
+      return f && f.sha256 === spec.sha256 && !f.pending;
+    }).length;
+    if (verified !== idx.files.length) throw new Error('بعض ملفات GPS المنشورة لم تُتحقّق');
+    if (!verified && !S.pts.length) throw new Error('فهرس GPS المنشور لا يحتوي نقاطاً بعد');
     bar(0.5); let bm = { skip: 'لا خريطة' }; const om = OM(); if (om && !S.omHook) { S.omHook = true; om.onChange(() => { const j = om.state().job; if (S.omBusy && j && j.phase === 'downloading' && j.total) { bar(0.5 + 0.5 * j.done / j.total); offMsg('⏳ خريطة الأساس: ' + Math.round(j.done / 1048576) + ' / ' + Math.round(j.total / 1048576) + ' م.ب'); } if (S.open) requestDraw(); }); }
-    try { offMsg('⏳ خريطة الأساس…'); bm = await basemapStep(idx); } catch (e) { bm = { err: 'فشل تنزيل الخريطة: ' + (e && e.message || e) }; }
+    try { notify('⏳ تحميل خريطة الأساس…'); bm = await basemapStep(idx); } catch (e) { bm = { err: 'فشل تنزيل الخريطة: ' + (e && e.message || e) }; }
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
-    S.dev = { at: Date.now(), uid: accountKey(), rev: S.index.rev, files: list.length, basemap: !!bm.ok }; await kvPut('device', S.dev); lsSet('gpsx_device', JSON.stringify({ at: S.dev.at, rev: S.dev.rev }));
+    if (accountKey() !== account) return { ok: false, code: 'session_changed' };
+    S.dev = { at: Date.now(), uid: account, rev: S.index.rev, files: verified, basemap: !!bm.ok }; await kvPut('device', S.dev);
+    if (typeof onProgress !== 'function') lsSet('gpsx_device', JSON.stringify({ at: S.dev.at, rev: S.dev.rev }));
     let cov = null; if (bm.ok) { try { cov = await coverageCheck(); } catch (e) { cov = null; } }
-    const parts = ['✅ الخطوط والنقاط وتفاصيلها محمّلة على الجهاز (' + list.length + ' ملف، ' + S.pts.length + ' نقطة).'];
+    const parts = ['✅ الخطوط والنقاط وتفاصيلها محمّلة على الجهاز (' + verified + ' ملف، ' + S.pts.length + ' نقطة).'];
     parts.push(bm.ok ? (bm.same ? '✅ خريطة الأساس مثبّتة سابقاً (نفس الإصدار).' : '✅ خريطة الأساس نُزّلت وتحقّقت بصمتها.') : bm.none ? '⚠️ لا توجد خريطة أساس منشورة بعد: تعمل الخطوط والنقاط أوفلاين بلا خلفية.' : '⚠️ ' + (bm.err || bm.skip));
     if (cov) parts.push((cov.outBox ? '⚠️ ' : '✅ ') + 'نطاق الخريطة المحلية: ' + cov.inBox + ' من ' + cov.total + ' نقطة داخل حدود الخريطة' + (cov.outBox ? ' (' + cov.outBox + ' نقطة خارجها فلا خلفية لها أوفلاين)' : '') + '؛ بلاطات z=' + cov.z + ' غير موجودة لـ ' + cov.missP + ' نقطة داخل الحدود (قد تكون بلاطات فارغة بلا معالم)' + (idx.basemap && idx.basemap.coverage ? ' — النطاق المعلن: ' + (idx.basemap.coverage.kind === 'union_buffer' ? 'اتحاد ' + (idx.basemap.coverage.meters / 1000) + ' كم حول النقاط' : esc(idx.basemap.coverage.kind || '')) : '') + '.');
-    parts.push('يمكن الآن فتح GPS دون إنترنت، ومن شاشة الدخول على هذا الجهاز دون مطالبة جديدة بالدخول.'); offMsg(parts.join(' '), bm.ok || bm.none ? 'gxok' : 'gxw'); bar(1);
-  } catch (x) { offMsg('❌ ' + (x && x.message || x), 'gxe'); bar(null); }
-  finally { S.omBusy = false; const b2 = el('gxOffBtn'); if (b2) b2.disabled = false; rebuildEff(); paintAll(); }
+    parts.push(typeof onProgress === 'function' ? 'يمكن الآن فتح GPS من داخل التطبيق دون إنترنت.' :
+      'يمكن الآن فتح GPS دون إنترنت، ومن شاشة الدخول على هذا الجهاز دون مطالبة جديدة بالدخول.'); offMsg(parts.join(' '), bm.ok || bm.none ? 'gxok' : 'gxw'); bar(1);
+    return { ok: true, files: verified, points: S.pts.length, basemap: !!bm.ok, coverage: cov,
+      mapIssue: bm.ok ? null : (bm.err || bm.skip || 'خريطة الأساس غير منشورة') };
+  } catch (x) {
+    const message = String(x && x.message || x);
+    notify('❌ ' + message, 'gxe'); bar(null);
+    return { ok: false, code: 'gps_download', message };
+  } finally {
+    S.omBusy = false;
+    const b2 = el('gxOffBtn'); if (b2) b2.disabled = false;
+    if (S.open) { rebuildEff(); paintAll(); }
+  }
 }
+
+window.gpsxPrepareOffline = downloadOffline;
+window.gpsxOfflineStatus = async function () {
+  if (S.omBusy || S.syncing) return null;
+  await loadAll();
+  const manifest = S.index && S.index.idx;
+  if (!manifest) return null;
+  const files = manifest.files.filter(spec => {
+    const saved = S.files.get(spec.file);
+    return saved && !saved.pending && saved.sha256 === spec.sha256;
+  }).length;
+  const map = OM();
+  if (map) await map.init();
+  return { files, expected: manifest.files.length, points: S.base.length, basemap: !!(map && map.ready()),
+    at: S.dev && S.dev.rev === S.index.rev ? S.dev.at : null };
+};
 
 // ---------- entry ----------
 window.gpsxOpenImpl = async function (tok) {

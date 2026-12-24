@@ -269,7 +269,7 @@ async function histLoad(st, first) {
   else if (st.status === 'error' || st.status === 'offline') st.status = 'ready';
   if (first || !document.getElementById('depLogList')) histRender(); else histRenderFooter();
   try {
-    if (navigator.onLine === false) { const e = new Error('offline'); e.offline = true; throw e; }
+    if (navigator.onLine === false && !lcOffOK('treatments')) { const e = new Error('offline'); e.offline = true; throw e; }   // N25R50: مع النسخة المحلية تُقرأ المعالجات بلا اتصال
     const marksP = first ? histMarksFresh() : null;
     let added = 0;
     const fresh = [];

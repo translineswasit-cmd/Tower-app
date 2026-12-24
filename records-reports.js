@@ -1434,7 +1434,7 @@ async function hubTreatLoadDates(line) {
   const list = document.getElementById('hubDatesList');
   list.innerHTML = '<div class="empty-state" style="grid-column:1/-1" role="status">⏳ جاري تحميل تواريخ المعالجات...</div>';
   try {
-    if (navigator.onLine === false) { const e = new Error('offline'); e.offline = true; throw e; }
+    if (navigator.onLine === false && !lcOffOK('treatments')) { const e = new Error('offline'); e.offline = true; throw e; }   // N25R50: مع النسخة المحلية تُقرأ المعالجات بلا اتصال
     let rows;
     try {
       rows = await histFetchAll({ line }, { select: 'id,line_name,treatment_date,created_at', batch: HIST_SLIM_BATCH, alive: g.ok, max: HUB_TREAT_INDEX_CAP });
@@ -1469,7 +1469,7 @@ async function hubTreatLoadDay(line, date) {
   const summary = document.getElementById('hubDetailSummary'), list = document.getElementById('hubDetailList');
   summary.innerHTML = '<p role="status">⏳ جاري تحميل معالجات هذا التاريخ...</p>'; list.innerHTML = '';
   try {
-    if (navigator.onLine === false) { const e = new Error('offline'); e.offline = true; throw e; }
+    if (navigator.onLine === false && !lcOffOK('treatments')) { const e = new Error('offline'); e.offline = true; throw e; }   // N25R50: مع النسخة المحلية تُقرأ المعالجات بلا اتصال
     const rows = await histFetchAll({ line, from: date, to: date }, { alive: g.ok, onProgress: n => { if (g.ok()) summary.innerHTML = `<p role="status">⏳ جاري التحميل... ${n}</p>`; } });
     if (!g.ok()) return;
     H.day = { line, date, rows };
