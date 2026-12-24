@@ -631,18 +631,19 @@ async function downloadOffline(onProgress) {
   if (navigator.onLine === false) { offMsg('يلزم اتصال بالإنترنت لتنزيل الخريطة والخطوط (مرة واحدة). بعدها يعمل GPS دون إنترنت.', 'gxw'); return { ok: false, code: 'offline' }; }
   S.omBusy = true; const btn = el('gxOffBtn'); if (btn) btn.disabled = true; bar(0.02);
   try {
+    const fail = (stage, text, detail) => { const e = new Error(text); e.stage = stage; e.detail = detail || null; return e; };
     notify('⏳ فحص فهرس GPS…'); await loadAll(); const r = await syncIndex();
-    if (!r.ok) throw new Error(r.none ? 'لا يوجد فهرس منشور في المستودع بعد (gps-data/index.json)' : r.bad ? 'ملف منشور غير صالح: ' + r.bad : r.http ? 'المستودع ردّ بـ HTTP ' + r.http : 'تعذّر الاتصال بالمستودع');
+    if (!r.ok) throw fail('index', r.none ? 'لا يوجد فهرس منشور في المستودع بعد (gps-data/index.json)' : r.bad ? 'ملف الفهرس أو طبقة التعديلات غير صالح: ' + r.bad : r.http ? 'المستودع ردّ على فهرس GPS بـ HTTP ' + r.http : r.offline ? 'لا اتصال بالإنترنت' : 'تعذّر الاتصال بالمستودع لجلب فهرس GPS (مهلة أو شبكة)', { http: r.http || null, none: !!r.none });
     await loadAll(); rebuildEff(); const idx = S.index.idx, pend = new Set(S.pendSpecs.map(s => s.file)), list = idx.files.map(f => f.file).filter(f => !pend.has(f));
-    const o = await syncFiles(list, (i, n, f) => { bar(0.05 + 0.45 * i / n); notify('⏳ ملفات GPS: ' + i + ' / ' + n); }); if (o.err.length) throw new Error(o.err.join(' · '));
+    const o = await syncFiles(list, (i, n, f) => { bar(0.05 + 0.45 * i / n); notify('⏳ ملفات GPS: ' + i + ' / ' + n); }); if (o.err.length) throw fail('files', 'تعذّر تنزيل ' + o.err.length + ' من ' + list.length + ' ملف GPS — ' + o.err.slice(0, 3).join(' · ') + (o.err.length > 3 ? ' …' : ''), { failedFiles: o.err.slice(0, 8), total: list.length });
     const verified = idx.files.filter(spec => {
       const f = S.files.get(spec.file);
       return f && f.sha256 === spec.sha256 && !f.pending;
     }).length;
-    if (verified !== idx.files.length) throw new Error('بعض ملفات GPS المنشورة لم تُتحقّق');
-    if (!verified && !S.pts.length) throw new Error('فهرس GPS المنشور لا يحتوي نقاطاً بعد');
+    if (verified !== idx.files.length) throw fail('verify', 'بعض ملفات GPS المنشورة لم تُتحقّق (' + verified + ' من ' + idx.files.length + ' ببصمة مطابقة)', { total: idx.files.length });
+    if (!verified && !S.pts.length) throw fail('empty', 'فهرس GPS المنشور لا يحتوي نقاطاً بعد');
     bar(0.5); let bm = { skip: 'لا خريطة' }; const om = OM(); if (om && !S.omHook) { S.omHook = true; om.onChange(() => { const j = om.state().job; if (S.omBusy && j && j.phase === 'downloading' && j.total) { bar(0.5 + 0.5 * j.done / j.total); offMsg('⏳ خريطة الأساس: ' + Math.round(j.done / 1048576) + ' / ' + Math.round(j.total / 1048576) + ' م.ب'); } if (S.open) requestDraw(); }); }
-    try { notify('⏳ تحميل خريطة الأساس…'); bm = await basemapStep(idx); } catch (e) { bm = { err: 'فشل تنزيل الخريطة: ' + (e && e.message || e) }; }
+    try { notify('⏳ تحميل خريطة الأساس…'); bm = await basemapStep(idx); } catch (e) { bm = { err: 'فشل تنزيل خريطة الأساس: ' + (e && e.message || e) }; }
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
     if (accountKey() !== account) return { ok: false, code: 'session_changed' };
     S.dev = { at: Date.now(), uid: account, rev: S.index.rev, files: verified, basemap: !!bm.ok }; await kvPut('device', S.dev);
@@ -654,11 +655,11 @@ async function downloadOffline(onProgress) {
     parts.push(typeof onProgress === 'function' ? 'يمكن الآن فتح GPS من داخل التطبيق دون إنترنت.' :
       'يمكن الآن فتح GPS دون إنترنت، ومن شاشة الدخول على هذا الجهاز دون مطالبة جديدة بالدخول.'); offMsg(parts.join(' '), bm.ok || bm.none ? 'gxok' : 'gxw'); bar(1);
     return { ok: true, files: verified, points: S.pts.length, basemap: !!bm.ok, coverage: cov,
-      mapIssue: bm.ok ? null : (bm.err || bm.skip || 'خريطة الأساس غير منشورة') };
+      mapIssue: bm.ok ? null : (bm.err || bm.skip || 'خريطة الأساس غير منشورة'), mapDetail: bm.ok ? null : { none: !!bm.none } };
   } catch (x) {
     const message = String(x && x.message || x);
     notify('❌ ' + message, 'gxe'); bar(null);
-    return { ok: false, code: 'gps_download', message };
+    const stage = x && x.stage || 'unknown'; return { ok: false, code: ({ index: 'gps_index', files: 'gps_files', verify: 'gps_verify', empty: 'gps_empty' })[stage] || 'gps_download', stage, message, detail: x && x.detail || null };
   } finally {
     S.omBusy = false;
     const b2 = el('gxOffBtn'); if (b2) b2.disabled = false;

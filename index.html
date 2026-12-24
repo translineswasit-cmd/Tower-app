@@ -2666,7 +2666,7 @@ async function csRpc(name, args, opt) {
   // N25R50: قراءات RPC المخزّنة: من النسخة المحلية أولاً (لا انتظار للخادم)، وعند فشل الشبكة آخر نسخة محفوظة لنفس الطلب
   const _lc = window.LCopy && window.LCopy.isRpcRead(name) ? window.LCopy : null;
   if (_lc && !(opt && opt.__lc)) { try { const hit = await _lc.rpcFirst(name, args); if (hit) return hit; } catch (e) {} }
-  let _mTok = null, _mRes = null, _mTxt = null, _mFail = false;   // N25R48: قياس الاستخدام (عدّ فقط؛ لا يغيّر الطلب)
+  let _mTok = null, _mRes = null, _mTxt = null, _mFail = false, _mErrN = null; const _t0 = Date.now();   // N25R48: قياس الاستخدام (عدّ فقط؛ لا يغيّر الطلب)
   try { _mTok = window.TMeter ? TMeter.begin(name, args) : null; } catch (e) {}
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), (opt && opt.timeout) || 25000);
@@ -2678,18 +2678,24 @@ async function csRpc(name, args, opt) {
       signal: ctrl.signal,
       keepalive: !!(opt && opt.keepalive)
     });
-    let json = null;
+    let json = null, _stage = 'headers', _t0b = Date.now();
     _mRes = res;
-    try { _mTxt = await res.text(); json = JSON.parse(_mTxt); } catch (e) { json = null; }
+    try { _stage = 'body'; _mTxt = await res.text(); _stage = 'parse'; json = JSON.parse(_mTxt); } catch (e) { json = null; _mErrN = e && e.name || 'Error'; }
     if (json && typeof json === 'object' && !Array.isArray(json) && typeof json.ok === 'boolean') {
       try { if (window.LCopy) { if (_lc) { if (json.ok === true) _lc.rpcSave(name, args, json); } else if (json.ok === true) window.LCopy.rpcWrote(name); } } catch (e) {}
       return json;
     }
-    return { ok: false, code: res.ok ? 'bad_response' : ('http_' + res.status), http: res.status };
+    // N25R50localcopy6: تشخيص بلا بيانات: أين فشل الردّ (قراءة الجسم / تحليل JSON / شكل غير متوقع)
+    const _bytes = _mTxt ? _mTxt.length : 0;
+    const _out = { ok: false, code: res.ok ? 'bad_response' : ('http_' + res.status), http: res.status, stage: _stage === 'parse' && json !== null ? 'shape' : _stage, bytes: _bytes, ms: Date.now() - _t0, why: _mErrN || null };   // حقول تقنية فقط: لا بداية جسم ولا رسائل خادم
+    try { if (window.LCopy && window.LCopy.rpcFail) window.LCopy.rpcFail(name, args, _out); } catch (e) {}
+    return _out;
   } catch (e) {
     _mFail = true;
-    if (_lc) { try { const fb = await _lc.rpcFallback(name, args); if (fb) return fb; } catch (e2) {} }
-    return { ok: false, code: 'network', net: true };
+    if (_lc && !(opt && opt.__lc)) { try { const fb = await _lc.rpcFallback(name, args); if (fb) return fb; } catch (e2) {} }   // تحديث صريح للفهرس (__lc): الفشل يُسجَّل ولا يُحتسب نجاحاً من النسخة المخزّنة
+    const _nout = { ok: false, code: 'network', net: true, stage: 'fetch', why: (e && e.name === 'AbortError') ? 'timeout' : (navigator.onLine === false ? 'offline' : (e && e.name) || 'Error'), ms: Date.now() - _t0 };
+    try { if (window.LCopy && window.LCopy.rpcFail) window.LCopy.rpcFail(name, args, _nout); } catch (e2) {}
+    return _nout;
   } finally {
     clearTimeout(timer);
     try { if (_mTok) TMeter.end(_mTok, _mRes, _mTxt, _mFail); } catch (e) {}

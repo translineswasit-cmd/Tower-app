@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
   var DB_NAME = 'tower_local_copy', DB_V = 2, SEP = '\u0001';
-  var PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, PACK_REFRESH_MS = 7 * 86400e3, RETRY_MS = 30 * 60e3;
+  var BUILD = 'tower-app-v335-C6r113-N25R50localcopy6', PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, PACK_REFRESH_MS = 7 * 86400e3, RETRY_MS = 30 * 60e3;
   var SECTIONS = [
     { id: 'lines', label: 'الخطوط والأبراج (حالة الأبراج)', kind: 'packs' },
     { id: 'visual', label: 'أرشيف الكشوف البصرية وبيانات الخطوط', kind: 'tables', tables: ['inspections', 'latest_inspections', 'line_towers_custom', 'lines_info'] },
@@ -38,6 +38,17 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function hash(str) { var h = 2166136261; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
   function stable(o) { if (Array.isArray(o)) return '[' + o.map(stable).join(',') + ']'; if (o && typeof o === 'object') return '{' + Object.keys(o).sort().map(function (k) { return JSON.stringify(k) + ':' + stable(o[k]); }).join(',') + '}'; return JSON.stringify(o === undefined ? null : o); }
+  // سجل الطلبات الفاشلة أثناء التشغيل (بلا بيانات ولا رموز): القسم، الدالة، الجدول/الخط، الصفحة، HTTP، مرحلة الفشل، الزمن، الحجم
+  var REQ_KEYS = ['sec', 'fn', 't', 'line', 'lim', 'off', 'code', 'http', 'stage', 'why', 'ms', 'bytes', 'bg', 'at', 'n'];   // حقول تقنية فقط
+  function safeCode(c) { return typeof c === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(c) ? c : (c == null ? null : 'server_error'); }   // رمز الخادم رمز لا نصاً حراً
+  function rpcFail(name, args, out) {
+    if (!S.running || RPC_WRITE_RE.test(name) && !RPC_READS[name]) return;
+    var a = args || {}, ln = a.p_line_name || (a.p_line_names && a.p_line_names.length === 1 ? a.p_line_names[0] : (a.p_line_names ? a.p_line_names.length + ' خطاً' : null));
+    var e = { sec: S.curSec || null, fn: name, t: a.p_table || null, line: ln || null, lim: a.p_limit != null ? a.p_limit : null, off: a.p_offset != null ? a.p_offset : null, code: safeCode(out.code), http: out.http || null, stage: out.stage || null, why: safeCode(out.why) || null, ms: out.ms || null, bytes: out.bytes != null ? out.bytes : null, bg: !!(S.bgAt && S.running && S.bgAt >= S.running.startedAt), at: Date.now(), n: 1 };
+    var d = S.runDiag = S.runDiag || [], k = [e.sec, e.fn, e.t, e.line, e.code, e.http, e.stage, e.why].join('|');
+    for (var i = d.length - 1; i >= 0; i--) if (d[i].k === k) { d[i].n++; d[i].ms = e.ms; d[i].bytes = e.bytes; d[i].lim = e.lim; d[i].off = e.off; d[i].at = e.at; return; }
+    e.k = k; d.push(e); if (d.length > 80) d.shift();
+  }
   function bump() { S.lastWriteAt = Date.now(); try { if (S.uid) localStorage.setItem('lcopy_lw_' + S.uid, String(S.lastWriteAt)); } catch (e) {} }
   function loadBump(uid) { try { S.lastWriteAt = Number(localStorage.getItem('lcopy_lw_' + uid)) || 0; } catch (e) { S.lastWriteAt = 0; } }
   function emit() { S.listeners.slice().forEach(function (f) { try { f(); } catch (e) {} }); paintPanel(); }
@@ -266,12 +277,27 @@
   }
 
   /* ---------- مزامنة جدول ---------- */
-  function readPage(uid, t, select, filters, order, limit, offset) {
-    return csCall('app_data_read', { p_table: t, p_select: select, p_filters: filters, p_order: order, p_limit: limit, p_offset: offset }).then(function (r) {
+  // قراءة صفحة: إعادة المحاولة عند فشل عابر (ردّ مقطوع/مهلة/5xx) مع تصغير حجم الصفحة تدريجياً؛ r.eff = الحجم المستعمل فعلاً (الاكتمال = عدد الصفوف < eff)
+  var TRANSIENT = /^(bad_response|network|server_error|timeout|http_(408|425|429|500|502|503|504|522|524))$/;
+  function transient(r) { return !!(r && !r.stale && r.ok !== true && TRANSIENT.test(r.code || '') && navigator.onLine !== false); }
+  function sleep(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
+  async function csCallR(name, args, opt) {   // استدعاء مع إعادة محاولة عابرة (مرتان) — للتغذية والفهارس
+    var r = null;
+    for (var a = 0; a < 3; a++) { r = await csCall(name, args, opt); if (!transient(r) || S.cancel) return r; await sleep(1200 * (a + 1)); }
+    return r;
+  }
+  function limOf(t) { return (S.plim && S.plim[t]) || PAGE; }
+  async function readPage(uid, t, select, filters, order, limit, offset) {
+    var lim = limit, r = null;
+    for (var a = 0; a < 4; a++) {
+      r = await csCall('app_data_read', { p_table: t, p_select: select, p_filters: filters, p_order: order, p_limit: lim, p_offset: offset }, { timeout: 60000 });
       if (r && r.stale) return { ok: false, stale: true };
       if (uid !== uidNow()) return { ok: false, stale: true };
-      return r;
-    });
+      if (r && r.ok === true) { r.eff = lim; if (lim < limit && limit > 100) { S.plim = S.plim || {}; S.plim[t] = lim; } return r; }
+      if (S.cancel || !transient(r)) break;
+      if (a < 3) { if (lim > 100) lim = Math.max(100, Math.floor(lim / 2)); await sleep(1200 * (a + 1)); }
+    }
+    r = r || { ok: false, code: 'error' }; r.eff = lim; return r;
   }
   function maxStr(a, b) { if (a == null) return b; if (b == null) return a; var x = tsNum(a), y = tsNum(b); if (x != null && y != null) return x >= y ? a : b; return a >= b ? a : b; }
   function stopped(r) { return !r || r.stale || r.net || S.cancel; }
@@ -302,7 +328,7 @@
   // رأس سجل التغييرات (SQL84) قبل بدء القراءة؛ undefined إن لم تتوفر التغذية
   async function feedHead(uid, t) {
     if (S.feedNo) return undefined;
-    var r = await csCall('app_change_feed', { p_table: t, p_after: -1, p_limit: 1 });
+    var r = await csCallR('app_change_feed', { p_table: t, p_after: -1, p_limit: 1 });
     if (r && r.ok === true && typeof r.head === 'number') return r.head;
     if (r && !r.net && !r.stale && r.code !== 'forbidden') S.feedNo = true;
     return undefined;
@@ -341,9 +367,9 @@
   async function pagePull(uid, t, info, select, st) {
     var pk = info.pk, pg;
     if (st.mode === 'key') {
-      pg = await readPage(uid, t, select, st.last == null ? [] : [{ c: pk, o: 'gt', v: String(st.last) }], [{ c: pk, d: 'asc' }], PAGE, 0);
-      if (st.last == null && !stopped(pg) && pg.ok !== true && pg.code !== 'forbidden') { st.mode = 'off'; pg = await readPage(uid, t, select, [], [{ c: info.order, d: 'asc' }], PAGE, 0); }   // الخادم لا يسمح بترتيب/ترشيح المفتاح هنا: رجوع للموضع (مع التحقق بالمعرّف)
-    } else pg = await readPage(uid, t, select, [], [{ c: info.order, d: 'asc' }], PAGE, st.off);
+      pg = await readPage(uid, t, select, st.last == null ? [] : [{ c: pk, o: 'gt', v: String(st.last) }], [{ c: pk, d: 'asc' }], limOf(t), 0);
+      if (st.last == null && !stopped(pg) && pg.ok !== true && pg.code !== 'forbidden' && !transient(pg)) { st.mode = 'off'; pg = await readPage(uid, t, select, [], [{ c: info.order, d: 'asc' }], limOf(t), 0); }   // الخادم لا يسمح بترتيب/ترشيح المفتاح هنا: رجوع للموضع (مع التحقق بالمعرّف)
+    } else pg = await readPage(uid, t, select, [], [{ c: info.order, d: 'asc' }], limOf(t), st.off);
     if (pg && pg.ok === true && Array.isArray(pg.rows)) { st.off += pg.rows.length; if (pg.rows.length) { var lk = pg.rows[pg.rows.length - 1][pk]; if (lk === undefined) return { ok: false, code: 'no_key' }; st.last = String(lk); } }
     return pg;
   }
@@ -367,7 +393,7 @@
         var sv = await saveMeta(name, Object.assign({}, base, { job: { kind: 'full', passId: passId, mode: st.mode, last: st.last, off: st.off, count: count, maxTs: maxTs, stage: staged, seq0: seq0 } })); if (!sv.ok) return { ok: false, code: 'storage' };   // يبقى موضع الاستئناف حتى لو أُغلق التطبيق
         ctx.onRows && ctx.onRows(t, count);
       }
-      if (rows.length < PAGE) break;
+      if (rows.length < (pg.eff || PAGE)) break;
     }
     // التحقق قبل الاعتماد: الترقيم بالموضع (offset) قد يتخطّى سجلاً سليماً أو يكرّر عند حذف/إضافة بين الدفعات أو أثناء الاستئناف.
     // نقارن معرّفات الخادم (+ عمود النسخة إن وُجد) بما جُهّز، ونُصلح الفروق بالمعرّف، ونكرّر حتى التطابق التام؛ وإلا إعادة التمرير مرة واحدة ثم فشل صريح.
@@ -403,7 +429,7 @@
       if (stopped(pg)) return { stop: pg };
       if (pg.ok !== true || !Array.isArray(pg.rows)) return { err: pg };
       pg.rows.forEach(function (r) { out.set(String(r[info.pk]), info.ver ? String(r[info.ver]) : ''); });
-      if (pg.rows.length < PAGE) break;
+      if (pg.rows.length < (pg.eff || PAGE)) break;
     }
     return { map: out };
   }
@@ -456,7 +482,7 @@
     if (job) { changed = job.changed || 0; removed = job.removed || 0; } else await stgClear(uid, t);
     var base = Object.assign({}, m, { job: null });
     for (;;) {
-      var r = await csCall('app_change_feed', { p_table: t, p_after: after, p_limit: FEED_PAGE });
+      var r = await csCallR('app_change_feed', { p_table: t, p_after: after, p_limit: FEED_PAGE });
       if (stopped(r)) return { ok: false, code: whyStop(r) };
       if (r.ok !== true) return { fallback: true, code: r.code };
       if (r.reset) { S.mem.delete(uid + SEP + t); return fullPass(uid, t, Object.assign({}, m, { job: null }), ctx); }
@@ -500,11 +526,11 @@
     if (info.since && cursor != null) {
       var off = 0, maxTs = cursor;
       for (;;) {
-        var pg = await readPage(uid, t, null, [{ c: info.since, o: 'gte', v: String(cursor) }], [{ c: info.since, d: 'asc' }], PAGE, off);
+        var pg = await readPage(uid, t, null, [{ c: info.since, o: 'gte', v: String(cursor) }], [{ c: info.since, d: 'asc' }], limOf(t), off);
         if (stopped(pg)) return { ok: false, code: whyStop(pg) };
         if (pg.ok !== true || !Array.isArray(pg.rows)) return { ok: false, code: pg.code || 'error' };
         if (pg.rows.length) { var w = await stgPut(uid, t, pk, pg.rows); if (!w.ok) return { ok: false, code: 'storage' }; changed += pg.rows.length; pg.rows.forEach(function (r) { if (r[info.since] != null) maxTs = maxStr(maxTs, r[info.since]); }); }
-        if (pg.rows.length < PAGE) break; off += pg.rows.length;
+        if (pg.rows.length < (pg.eff || PAGE)) break; off += pg.rows.length;
       }
       cursor = maxTs;
     }
@@ -530,11 +556,11 @@
     var der = deriveLatest(rows.map(function (e) { return e.v.r; })), ids = new Set(der.map(function (r) { return String(r.id); }));
     var real = new Set(), off = 0;
     for (;;) {
-      var pg = await readPage(uid, t, ['id'], [], [{ c: 'created_at', d: 'asc' }], PAGE, off);
+      var pg = await readPage(uid, t, ['id'], [], [{ c: 'created_at', d: 'asc' }], limOf(t), off);
       if (stopped(pg)) return { ok: false, code: whyStop(pg) };
       if (pg.ok !== true) return { ok: false, code: pg.code || 'error', forbidden: pg.code === 'forbidden' };
       pg.rows.forEach(function (r) { real.add(String(r.id)); });
-      if (pg.rows.length < PAGE) break; off += pg.rows.length;
+      if (pg.rows.length < (pg.eff || PAGE)) break; off += pg.rows.length;
     }
     var one = await readPage(uid, t, null, [], [{ c: 'created_at', d: 'asc' }], 1, 0), vcols = (one.ok === true && one.rows && one.rows[0]) ? Object.keys(one.rows[0]) : ((S.meta['t:' + t] || {}).cols || null);
     var same = real.size === ids.size; if (same) real.forEach(function (id) { if (!ids.has(id)) same = false; });
@@ -584,16 +610,17 @@
     if (names.length) seeds.push(['app_tower_locations', { p_line_names: names }]);
     var all = new Map(); list.forEach(function (e) { if (e.v && e.v.n && e.v.a) all.set(rpcKey(uid, e.v.n, e.v.a), [e.v.n, e.v.a]); });
     seeds.forEach(function (s) { all.set(rpcKey(uid, s[0], s[1]), s); });
-    var items = Array.from(all.values()), i = 0, failedNames = [];
+    var items = Array.from(all.values()), i = 0, failedNames = [], netStreak = 0;
     for (; i < items.length; i++) {
       if (S.cancel || uid !== uidNow()) return { ok: false, code: S.cancel ? 'cancel' : 'session', done: done };
       ctx.onRows && ctx.onRows('rpc', i + 1, items.length);
-      var r = await csCall(items[i][0], items[i][1], { timeout: 40000, __lc: 1 });
+      var r = await csCallR(items[i][0], items[i][1], { timeout: 40000, __lc: 1 });
       if (r && r.stale) return { ok: false, code: 'session' };
-      if (r && r.net) return { ok: false, code: 'network', done: done };
+      if (r && r.net) { if (navigator.onLine === false || ++netStreak >= 3) return { ok: false, code: 'network', done: done }; fail++; failedNames.push(items[i][0]); continue; }   // فهرس واحد منقطع لا يوقف بقية الفهارس
+      netStreak = 0;
       if (r && r.ok === true) done++; else if (r && r.code === 'forbidden') done++; else { fail++; failedNames.push(items[i][0]); }
     }
-    return fail ? { ok: false, code: 'index_partial', done: done, failed: fail, failedNames: failedNames } : { ok: true, done: done, failed: 0 };
+    return fail ? { ok: false, code: 'index_partial', done: done, failed: fail, failedNames: failedNames, total: items.length } : { ok: true, done: done, failed: 0 };
   }
 
   /* ---------- الأقسام ---------- */
@@ -619,30 +646,46 @@
     if (sec.kind === 'gps') return runGps(ctx);
     return { ok: false, code: 'unknown' };
   }
+  async function packOnce(line) {   // حزمة خط واحد: ننتظر انتهاء حزمة تعمل من شاشة أخرى، ونعيد المحاولة مرة عند فشل عابر
+    var r = null;
+    for (var a = 0; a < 2; a++) {
+      for (var w = 0; w < 30 && !S.cancel; w++) { var busy = false; try { busy = typeof _lpkRun !== 'undefined' && !!_lpkRun; } catch (e) {} if (!busy) break; await sleep(2000); }
+      r = await lpkDownload(line);
+      if (r && r.ok) return r;
+      if (!r || S.cancel || navigator.onLine === false || ['read', 'network', 'verify', 'busy', 'numbering_unavailable'].indexOf(r.code) < 0) return r;
+      await sleep(2500);
+    }
+    return r;
+  }
+  function tableFails(tabs) { var o = []; Object.keys(tabs || {}).forEach(function (t) { var r = tabs[t]; if (r && !r.ok && !r.forbidden) o.push({ t: t, code: safeCode(r.code || 'error') }); }); return o; }
   async function runPacks(mode, ctx) {
     var uid = ctx.uid;
     try { await Promise.all([featLoadModule('lpg'), loadLineTowersCache(), loadLinesInfoFromDB()]); } catch (e) {}
     var names = []; try { names = lineCatalogNames().filter(function (l) { return getLineTowers(l).length > 0; }); } catch (e) {}
     if (!names.length) return { ok: false, code: 'no_lines' };
-    var packsMeta = S.meta['packs'] || { at: {} }, failed = [], done = 0, kept = 0;
+    var packsMeta = S.meta['packs'] || { at: {} }, failed = [], done = 0, kept = 0, pdet = [], packNet = 0;
     for (var i = 0; i < names.length; i++) {
       if (S.cancel || uid !== uidNow()) return { ok: false, code: S.cancel ? 'cancel' : 'session', done: done };
       var line = names[i], have = !!(await lpkGet(line)), age = Date.now() - (packsMeta.at[line] || 0);
       if (mode === 'update' && have && age < PACK_REFRESH_MS) { kept++; continue; }   // لا مغذّي تغييرات للحالة من الخادم: تتجدد الحزمة أسبوعياً
       ctx.msg('حالة الأبراج ' + (i + 1) + ' من ' + names.length + ' · ' + line);
-      var r = await lpkDownload(line);
+      var r = await packOnce(line);
       if (r && r.ok && r.pack && !r.pack.stale) { packsMeta.at[line] = Date.now(); done++; }
-      else { if (r && r.code === 'network') return { ok: false, code: 'network', done: done }; failed.push(line); }
+      else {
+        if (r && r.code === 'network' && (navigator.onLine === false || ++packNet >= 3)) return { ok: false, code: 'network', done: done };
+        failed.push(line); var fl = (typeof _lpkFail === 'object' && _lpkFail && _lpkFail[line]) || {}, cd = (r && r.code) || fl.code || 'unknown';
+        pdet.push({ line: line, code: cd, label: (typeof LPK_ERR === 'object' && LPK_ERR && LPK_ERR[cd]) || null, why: fl.why || null });
+      }
     }
     await saveMeta('packs', packsMeta);
-    return { ok: !failed.length, done: done, kept: kept, failed: failed, total: names.length, code: failed.length ? 'partial' : undefined };
+    return { ok: !failed.length, done: done, kept: kept, failed: failed, total: names.length, code: failed.length ? 'partial' : undefined, packFail: pdet };
   }
   async function runGps(ctx) {
     try { await Promise.all([featLoadModule('gpsx'), featLoadModule('omap')]); } catch (e) {}
     if (typeof root.gpsxPrepareOffline !== 'function') return { ok: false, code: 'gps_missing' };
     var g = await root.gpsxPrepareOffline(function (m) { ctx.msg('GPS · ' + m); });
-    if (!(g && g.ok)) return { ok: false, code: g && g.code || 'gps', message: g && g.message };
-    if (!g.basemap || g.mapIssue) return { ok: false, code: 'map_missing', files: g.files, points: g.points, message: g.mapIssue || 'خريطة الأساس غير محمّلة' };   // النقاط نُزّلت لكن بلا خلفية الخريطة: نقص ظاهر وليس اكتمالاً
+    if (!(g && g.ok)) return { ok: false, code: g && g.code || 'gps', stage: g && g.stage || null, message: g && g.message, detail: g && g.detail || null };
+    if (!g.basemap || g.mapIssue) return { ok: false, code: 'map_missing', stage: 'basemap', files: g.files, points: g.points, message: g.mapIssue || 'خريطة الأساس غير محمّلة', detail: g.mapDetail || null };   // النقاط نُزّلت لكن بلا خلفية الخريطة: نقص ظاهر وليس اكتمالاً
     return { ok: true, files: g.files, points: g.points, basemap: g.basemap };
   }
 
@@ -653,7 +696,7 @@
     if (S.running) return { ok: false, code: 'busy' };
     if (navigator.onLine === false) { S.msg = 'اتصل بالإنترنت حتى يبدأ التنزيل.'; emit(); return { ok: false, code: 'offline' }; }
     if (S.uid !== uid) await loadMeta(uid);
-    S.running = { mode: mode, uid: uid, startedAt: Date.now() }; S.cancel = false; S.feedNo = false; S.msg = ''; emit();
+    S.running = { mode: mode, uid: uid, startedAt: Date.now() }; S.cancel = false; S.feedNo = false; S.msg = ''; S.runDiag = []; S.plim = {}; S.curSec = null; S.bgAt = null; emit();
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {}); } catch (e) {}
     var ctx = { uid: uid, msg: function (m) { S.msg = m; emit(); }, onRows: function (t, n, tot) { S.prog = { t: t, n: n, tot: tot || null }; emit(); } };
     var summary = { mode: mode, startedAt: Date.now(), sections: {}, ok: true };
@@ -663,8 +706,10 @@
         if (S.cancel || uid !== uidNow()) { summary.ok = false; summary.cancelled = true; break; }
         var sec = secs[i], m = opts.auto && mode === 'update' ? 'light' : mode;
         if (m !== 'download' && sec.kind === 'tables' && !sec.tables.some(function (t) { return S.meta['t:' + t] && S.meta['t:' + t].complete; })) m = 'download';   // قسم لم يُنزَّل بعد: تنزيل كامل
+        S.curSec = sec.id;
         var r = await runSection(sec, m, ctx);
-        summary.sections[sec.id] = { ok: !!r.ok, code: r.code || null, forbidden: !!r.allForbidden, failed: r.failed || r.failedNames || null, msg: r.message || null, at: Date.now() };
+        var reqs = r.ok ? null : (S.runDiag || []).filter(function (x) { return x.sec === sec.id; }).slice(-8).map(function (x) { var o = {}; REQ_KEYS.forEach(function (k) { if (x[k] != null) o[k] = x[k]; }); return o; });
+        summary.sections[sec.id] = { ok: !!r.ok, code: safeCode(r.code || null), forbidden: !!r.allForbidden, failed: r.failed || r.failedNames || null, msg: r.message || null, stage: r.stage || null, det: r.packFail || r.detail || (r.tables ? tableFails(r.tables) : null), reqs: reqs, at: Date.now() };
         if (!r.ok) { summary.ok = false; if (r.code === 'network' || r.code === 'session') break; }
       }
     } catch (e) { summary.ok = false; summary.err = String(e && e.message || e); }
@@ -675,14 +720,16 @@
       var rd = Object.assign({}, prev, { at: prev.at || (anyOk ? Date.now() : null), lastTry: Date.now(), sections: Object.assign({}, prev.sections || {}) });
       Object.keys(summary.sections).forEach(function (k) { var s = summary.sections[k]; rd.sections[k] = Object.assign({}, rd.sections[k], { lastTry: s.at, ok: s.ok, code: s.code, forbidden: s.forbidden, failed: s.failed, lastOk: s.ok ? s.at : (rd.sections[k] && rd.sections[k].lastOk) || null }); });
       rd.limits = Object.keys(TI).filter(function (t) { var m = S.meta['t:' + t]; return m && m.complete && !TI[t].derived && !TI[t].verSure && m.seq == null; });
-      rd.details = {}; Object.keys(summary.sections).forEach(function (k) { var x = summary.sections[k]; if (!x.ok) rd.details[k] = { code: x.code, msg: x.msg }; });
+      rd.details = Object.assign({}, prev.details || {}); Object.keys(summary.sections).forEach(function (k) { delete rd.details[k]; var x = summary.sections[k]; if (!x.ok) rd.details[k] = { code: x.code, msg: x.msg, stage: x.stage, det: x.det, reqs: x.reqs, failed: x.failed }; });
+      rd.lastTry = Date.now(); rd.partial = !okAll && !!(rd.at || anyOk); if (anyOk) rd.lastAnyOk = Date.now();
       if (okAll) { rd.okAt = Date.now(); rd.okDay = baghdadDay(); rd.gaps = []; }
       else rd.gaps = Object.keys(summary.sections).filter(function (k) { return !summary.sections[k].ok; });
       var svr = await saveMeta('ready', rd); if (!svr.ok) { okAll = false; summary.ok = false; summary.storageFail = true; }
       if (Object.keys(summary.sections).some(function (k) { return summary.sections[k].code === 'storage'; })) summary.storageFail = true;   // لا نجاح بلا سجل نجاح محفوظ فعلاً
       Object.keys(S.dirty).forEach(function (t) { if (okAll) S.dirty[t] = false; });
     }
-    S.running = null; S.prog = null; S.lastRun = summary;
+    try { if (navigator.storage && navigator.storage.estimate && uid === uidNow()) { var est = await navigator.storage.estimate(); var rd2 = S.meta['ready']; if (rd2) { rd2.storage = { usage: est.usage || 0, quota: est.quota || 0 }; await saveMeta('ready', rd2); } } } catch (e) {}
+    S.running = null; S.prog = null; S.curSec = null; S.lastRun = summary;
     S.msg = summary.storageFail ? 'تعذّر الحفظ على الجهاز (مساحة أو تخزين المتصفح). لم يُسجَّل نجاح؛ آخر نسخة سليمة ما زالت تعمل.' : S.cancel ? 'توقف التنزيل. ما حُفظ يبقى على الجهاز ويُكمل من موضعه.' : okAll ? (mode === 'download' ? 'اكتمل التنزيل. صارت البيانات على الجهاز.' : 'اكتمل تحديث النسخة المحلية.') : 'لم يكتمل بالكامل — راجع الأقسام الناقصة. يُستأنف من موضع التوقف.';
     emit();
     return { ok: okAll, summary: summary };
@@ -747,20 +794,53 @@
   function counts() {
     var n = 0; Object.keys(S.meta).forEach(function (k) { if (k.indexOf('t:') === 0 && S.meta[k].complete) n += S.meta[k].count || 0; }); return n;
   }
+  var CODE_AR = { busy: 'مشغول بعملية أخرى', partial: 'بعض الخطوط لم تُنزَّل حالتها', bad_response: 'ردّ الخادم لم يُقرأ كاملاً', index_partial: 'بعض الفهارس لم تُجلب', gps_index: 'فهرس GPS', gps_files: 'ملفات GPS', gps_verify: 'بصمات ملفات GPS', gps_empty: 'فهرس GPS فارغ', gps_download: 'GPS', map_missing: 'خريطة الأساس', network: 'انقطاع الاتصال', storage: 'تعذّر الحفظ على الجهاز', changed_during: 'تغيّرت السجلات أثناء التنزيل', view_mismatch: 'عرض الخادم أحدث', needs_base: 'ينتظر الجدول الأساس', session: 'تغيّرت الجلسة', cancel: 'أُوقف', server_error: 'خطأ من الخادم' };
+  var STAGE_AR = { body: 'ردّ الخادم (HTTP 200) لكن انقطع/تأخر وصول جسم الردّ', parse: 'وصل جسم ليس JSON سليماً', shape: 'JSON بشكل غير متوقع', fetch: 'لم يصل ردّ (مهلة أو شبكة)', headers: 'لم تصل ترويسة الردّ' };
+  var GPS_STAGE_AR = { index: 'فهرس GPS (gps-data/index.json)', files: 'ملفات الخطوط (KMZ/KML)', verify: 'التحقق من بصمات الملفات', empty: 'الفهرس المنشور بلا نقاط', basemap: 'خريطة الأساس (PMTiles)' };
+  function reqText(x) {
+    var what = x.fn + (x.t ? ' · ' + x.t : '') + (x.line ? ' · ' + x.line : '') + (x.lim ? ' · صفحة ' + x.lim + (x.off ? ' من ' + x.off : '') : '');
+    var why = x.http && x.http >= 400 ? 'رفض الخادم HTTP ' + x.http : (x.why === 'timeout' ? 'انتهت المهلة' + (x.ms ? ' بعد ' + Math.round(x.ms / 1000) + ' ث' : '') : x.why === 'offline' ? 'لا اتصال' : (STAGE_AR[x.stage] || x.code || '') + (x.stage === 'body' || x.stage === 'parse' ? (x.bytes ? ' · وصل ' + x.bytes + ' حرفاً' : ' · لم يصل شيء') + (x.ms ? ' · ' + Math.round(x.ms / 1000) + ' ث' : '') : ''));
+    return what + ' — ' + why + (x.bg ? ' · التطبيق كان في الخلفية' : '') + (x.n > 1 ? ' ×' + x.n : '');
+  }
+  function whyHtml(id) {   // تفصيل سبب نقص قسم: الطلب الفاشل وسببه
+    var rd = S.meta['ready'] || {}, d = rd.details && rd.details[id]; if (!d) return '';
+    var L = [];
+    if (id === 'gps') {
+      L.push('<b>موضع الفشل:</b> ' + esc(GPS_STAGE_AR[d.stage] || 'غير محدد'));
+      if (d.msg) L.push(esc(d.msg));
+      if (d.det) { var g = d.det; if (g.http && !/HTTP/.test(d.msg || '')) L.push('HTTP ' + esc(g.http)); if (g.failedFiles && g.failedFiles.length) L.push('ملفات فاشلة (' + g.failedFiles.length + (g.total ? ' من ' + g.total : '') + '): ' + g.failedFiles.slice(0, 4).map(esc).join(' | ')); }
+    } else if (id === 'lines' && d.det && d.det.length) {
+      L.push('<b>خطوط لم تُنزَّل حالتها (' + d.det.length + '):</b>');
+      d.det.slice(0, 6).forEach(function (x) { L.push(esc(x.line) + ' — ' + esc(x.label || x.code) + (x.why ? ' (' + esc(x.why) + ')' : '')); });
+    } else if (d.det && d.det.length && d.det[0].t) {
+      L.push('<b>جداول فاشلة:</b> ' + d.det.map(function (x) { return esc(x.t) + ' (' + esc(x.code) + ')'; }).join('، '));
+    }
+    if (d.reqs && d.reqs.some(function (x) { return x.bg; })) L.push('⚠️ خرج التطبيق للخلفية أثناء التنزيل: iOS يوقف الصفحة فتنقطع الطلبات الجارية. ابقَ في التطبيق حتى ينتهي التنزيل ثم أعد المحاولة (يُستأنف من موضعه).');
+    if (d.reqs && d.reqs.length) { L.push('<b>الطلبات الفاشلة:</b>'); d.reqs.slice(-5).forEach(function (x) { L.push('<span dir="ltr" style="display:block;text-align:left;font-size:0.72rem;opacity:.9">' + esc(x.fn + (x.t ? ' ' + x.t : '') + (x.line ? ' [' + x.line + ']' : '') + (x.lim ? ' limit=' + x.lim : '') + (x.off ? ' off=' + x.off : '') + ' → ' + (x.http ? 'HTTP ' + x.http : x.code) + (x.stage ? ' stage=' + x.stage : '') + (x.why ? ' why=' + x.why : '') + (x.ms ? ' ' + x.ms + 'ms' : '') + (x.bytes != null ? ' ' + x.bytes + 'B' : '') + (x.bg ? ' bg=1' : '') + (x.n > 1 ? ' x' + x.n : '')) + '</span>'); }); }
+    else if (!L.length) L.push('لم يُسجَّل طلب فاشل محدد (أُوقف التنزيل أو لم يبدأ هذا القسم).');
+    return '<div class="set-note lc-why" data-lc-why="' + esc(id) + '" style="margin:2px 0 8px;line-height:1.8">' + L.join('<br>') + '</div>';
+  }
+  function diagReport() {   // تقرير تشخيص بلا بيانات ولا رموز: للمشاركة مع المطوّر
+    var rd = S.meta['ready'] || {}, tabs = {};
+    Object.keys(S.meta).forEach(function (k) { if (k.indexOf('t:') === 0) { var m = S.meta[k]; tabs[k.slice(2)] = { complete: !!m.complete, count: m.count || 0, job: m.job ? { kind: m.job.kind, mode: m.job.mode, count: m.job.count || 0 } : null, feed: m.seq != null }; } });
+    var sec = {}; Object.keys(rd.sections || {}).forEach(function (k) { var x = rd.sections[k]; sec[k] = { ok: x.ok, code: x.code, lastOk: x.lastOk || null }; });
+    return JSON.stringify({ build: BUILD, at: new Date().toISOString(), online: navigator.onLine, ua: String(navigator.userAgent || '').slice(0, 110), ready: { at: rd.at || null, okAt: rd.okAt || null, lastTry: rd.lastTry || null, lastAnyOk: rd.lastAnyOk || null, gaps: rd.gaps || [], partial: !!rd.partial }, sections: sec, details: rd.details || {}, tables: tabs, storage: rd.storage || null }, null, 1);
+  }
   function sectionState(sec) {
     var rd = S.meta['ready'] || {}, s = (rd.sections || {})[sec.id];
     if (S.running && S.running.uid === S.uid) return { cls: 'busy', t: 'جارٍ…' };
     if (!s) return { cls: 'na', t: 'لم يُنزَّل' };
     if (s.forbidden) return { cls: 'na', t: 'غير مصرّح لحسابك' };
-    if (!s.ok) return { cls: 'bad', t: 'ناقص' + (s.code ? ' (' + esc(s.code) + ')' : '') + (s.lastOk ? ' · آخر نجاح ' + fmtTime(s.lastOk) : '') };
+    if (!s.ok) return { cls: 'bad', t: 'ناقص' + (s.code ? ': ' + esc(CODE_AR[s.code] || '') + ' <span dir="ltr">(' + esc(s.code) + ')</span>' : '') + (s.lastOk ? ' · آخر نجاح ' + fmtTime(s.lastOk) : '') };
     return { cls: 'ok', t: 'محدّث ' + fmtTime(s.lastOk) };
   }
   function paintPanel() {
     var p = S.panel; if (!p || !p.isConnected) return;
     var uid = uidNow(); if (!uid) { p.textContent = 'تحتاج جلسة حسابك لإدارة النسخة المحلية.'; return; }
     var rd = S.meta['ready'] || null, running = !!S.running, sel = getSel() || {};
-    var h = '<div class="mon-card" data-lc="status"><div class="set-kv"><b>النسخة المحلية</b><span>' + (running ? 'جارٍ العمل…' : rd && rd.at ? 'جاهزة على هذا الجهاز' : 'غير محمّلة بعد') + '</span></div>' +
-      '<div class="set-kv"><span>آخر تحديث ناجح (توقيت بغداد)</span><b data-lc="okAt">' + (rd && rd.okAt ? esc(fmtTime(rd.okAt)) : 'لا يوجد بعد') + '</b></div>' +
+    var h = '<div class="mon-card" data-lc="status"><div class="set-kv"><b>النسخة المحلية</b><span>' + (running ? 'جارٍ العمل…' : rd && rd.at ? (rd.gaps && rd.gaps.length ? 'جاهزة جزئياً' : 'جاهزة على هذا الجهاز') : 'غير محمّلة بعد') + '</span></div>' +
+      '<div class="set-kv"><span>آخر تحديث ناجح كاملاً (توقيت بغداد)</span><b data-lc="okAt">' + (rd && rd.okAt ? esc(fmtTime(rd.okAt)) : 'لا يوجد بعد') + '</b></div>' +
+      (rd && rd.gaps && rd.gaps.length && rd.lastAnyOk ? '<div class="set-kv"><span>آخر تحديث جزئي (أقسام نجحت)</span><b data-lc="partialAt">' + esc(fmtTime(rd.lastAnyOk)) + '</b></div>' : '') +
       '<div class="set-kv"><span>عدد السجلات المحفوظة</span><b>' + counts().toLocaleString('en-US') + '</b></div>' +
       (rd && rd.gaps && rd.gaps.length ? '<div class="set-note" data-lc="gaps">⚠️ أقسام ناقصة: ' + rd.gaps.map(function (g) { var s = SECTIONS.filter(function (x) { return x.id === g; })[0]; var dt = rd.details && rd.details[g]; var why = dt ? (dt.code === 'map_missing' ? ' — خريطة الأساس غير محمّلة' : dt.code === 'index_partial' ? ' — بعض الفهارس لم تُجلب' : dt.code === 'network' ? ' — انقطع الاتصال' : dt.code === 'storage' ? ' — تعذّر الحفظ على الجهاز (مساحة أو تخزين المتصفح)' : dt.code === 'changed_during' ? ' — السجلات تتغير على الخادم أثناء التنزيل؛ لم يُعتمد، أعد المحاولة' : dt.code === 'view_mismatch' ? ' — النسخة متأخرة عن الخادم الآن (تغيير لم يُعتمد بعد)؛ تكتمل في التحديث التالي' : '') : ''; return esc(s ? s.label : g) + esc(why); }).join('، ') + '. آخر نسخة سليمة منها ما زالت تعمل.</div>' : '') +
       (S.msg ? '<div class="set-note" role="status" data-lc="msg">' + esc(S.msg) + (S.prog ? ' · ' + (S.prog.tot ? S.prog.n + '/' + S.prog.tot : S.prog.n + ' سجل') : '') + '</div>' : '') +
@@ -772,13 +852,15 @@
       (rd && rd.at && !running ? '<div class="upd-acts"><button class="btn btn-secondary" data-lc-del>حذف النسخة المحلية من هذا الجهاز</button></div>' : '') +
       '<label class="set-kv" style="cursor:pointer"><span>تحديث تلقائي مرة باليوم (توقيت بغداد)</span><input type="checkbox" data-lc-auto' + (autoOn() ? ' checked' : '') + '></label></div>' +
       '<div class="mon-card" data-lc="sections"><div class="set-kv"><b>الأقسام المراد تنزيلها</b><span>حسب صلاحية حسابك</span></div>' +
-      SECTIONS.map(function (sec) { var st = sectionState(sec); return '<label class="set-kv" style="cursor:pointer" data-lc-sec="' + sec.id + '"><span><input type="checkbox" data-lc-sel="' + sec.id + '"' + (sel[sec.id] === false ? '' : ' checked') + (running ? ' disabled' : '') + '> ' + esc(sec.label) + '</span><b class="lc-' + st.cls + '">' + st.t + '</b></label>'; }).join('') + '</div>' +
+      SECTIONS.map(function (sec) { var st = sectionState(sec); return '<label class="set-kv" style="cursor:pointer" data-lc-sec="' + sec.id + '"><span><input type="checkbox" data-lc-sel="' + sec.id + '"' + (sel[sec.id] === false ? '' : ' checked') + (running ? ' disabled' : '') + '> ' + esc(sec.label) + '</span><b class="lc-' + st.cls + '">' + st.t + '</b></label>' + (st.cls === 'bad' && !running ? whyHtml(sec.id) : ''); }).join('') + '</div>' +
+      (rd && rd.at && !running ? '<div class="mon-card" data-lc="diag"><details><summary>تقرير التشخيص (للمطوّر؛ بلا بيانات ولا رموز)</summary><textarea readonly dir="ltr" rows="9" style="width:100%;font-size:11px" data-lc-diagtxt>' + esc(diagReport()) + '</textarea><div class="upd-acts"><button class="btn btn-secondary" data-lc-diagcopy>نسخ التقرير</button></div></details></div>' : '') +
       '<p class="set-note">بعد التنزيل تُفتح الأقسام والتصدير من الجهاز دون انتظار الخادم. رفع ما تحفظه أنت من عمل جديد يتم تلقائياً فور توفر الاتصال ولا ينتظر موعد التحديث اليومي. التحديث اليومي يجلب الإضافات والتعديلات والمحذوفات؛ وحالة الأبراج تتجدد كل 7 أيام لأن الخادم لا يوفّر لها مغذّي تغييرات.</p>';
     p.innerHTML = h;
     var q = function (s) { return p.querySelector(s); };
     q('[data-lc-dl]').onclick = function () { run('download'); };
     q('[data-lc-up]').onclick = function () { run('update'); };
     var dl = q('[data-lc-del]'); if (dl) dl.onclick = function () { if (confirm('تُحذف النسخة المحلية فقط (لا يُمسّ أي عمل معلّق ولا بيانات الخادم). متابعة؟')) { var u = uidNow(); S.cancel = true; purgeAccount(u).then(function () { return loadMeta(u); }).then(function () { S.cancel = false; S.msg = 'حُذفت النسخة المحلية. ما زال العمل المعلّق محفوظاً.'; emit(); }); } };
+    var dc = q('[data-lc-diagcopy]'); if (dc) dc.onclick = function () { var ta = q('[data-lc-diagtxt]'), txt = diagReport(); var done = function () { dc.textContent = 'تم النسخ ✓'; }; try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(txt).then(done, function () { ta.select(); try { document.execCommand('copy'); done(); } catch (e) {} }); return; } } catch (e) {} try { ta.select(); document.execCommand('copy'); done(); } catch (e) {} };
     var c = q('[data-lc-cancel]'); if (c) c.onclick = function () { S.cancel = true; S.msg = 'يتوقف بعد انتهاء الخطوة الجارية.'; emit(); };
     q('[data-lc-auto]').onchange = function (e) { setAuto(e.target.checked); };
     p.querySelectorAll('[data-lc-sel]').forEach(function (el) { el.onchange = function () { var o = getSel() || {}; o[el.getAttribute('data-lc-sel')] = el.checked; setSel(o); }; });
@@ -793,12 +875,12 @@
   /* ---------- أحداث ---------- */
   if (typeof window !== 'undefined') {
     window.addEventListener('online', function () { setTimeout(function () { maybeAuto('online'); }, 3000); });
-    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') maybeAuto('visible'); });
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && S.running) S.bgAt = Date.now(); if (document.visibilityState === 'visible') maybeAuto('visible'); });   // خروج التطبيق للخلفية أثناء التنزيل يُسجَّل لتفسير الطلبات المقطوعة
   }
 
   root.LCopy = {
     SECTIONS: SECTIONS, read: read, afterWrite: afterWrite, rpcFirst: rpcFirst, rpcSave: rpcSave, rpcFallback: rpcFallback, rpcWrote: rpcWrote,
-    run: run, onLogin: onLogin, onLogout: onLogout, purgeAccount: purgeAccount, mountUI: mountUI, maybeAuto: maybeAuto, dropForbidden: dropForbidden,
+    run: run, rpcFail: rpcFail, diagReport: diagReport, onLogin: onLogin, onLogout: onLogout, purgeAccount: purgeAccount, mountUI: mountUI, maybeAuto: maybeAuto, dropForbidden: dropForbidden,
     onRoleChange: onRoleChange, isRpcRead: function (n) { return !!RPC_READS[n]; },
     canServe: function (t) { try { return !!(S.uid && S.uid === uidNow() && !S.purging && tableMeta(t) && selected(sectionOfTable(t))); } catch (e) { return false; } }, _evalQuery: evalQuery, _baghdadDay: baghdadDay, _state: S, _dueToday: dueToday, _tableMeta: tableMeta
   };
