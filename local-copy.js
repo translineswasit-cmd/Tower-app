@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
   var DB_NAME = 'tower_local_copy', DB_V = 2, SEP = '\u0001';
-  var BUILD = 'tower-app-v335-C6r113-N25R50localcopy6', PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, PACK_REFRESH_MS = 7 * 86400e3, RETRY_MS = 30 * 60e3;
+  var BUILD = 'tower-app-v335-C6r114-N25R50localcopy7', PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, PACK_REFRESH_MS = 7 * 86400e3, RETRY_MS = 30 * 60e3;
   var SECTIONS = [
     { id: 'lines', label: 'الخطوط والأبراج (حالة الأبراج)', kind: 'packs' },
     { id: 'visual', label: 'أرشيف الكشوف البصرية وبيانات الخطوط', kind: 'tables', tables: ['inspections', 'latest_inspections', 'line_towers_custom', 'lines_info'] },
@@ -579,7 +579,10 @@
   function dayDiff(a, b) { var x = Date.parse(a), y = Date.parse(b); return isNaN(x) || isNaN(y) ? 1e9 : Math.abs(x - y) / 86400e3; }
   // قبل الشبكة: يرجع كائن ردّ مخزّن أو null
   function rpcFirst(name, args) { return (S.loading || Promise.resolve()).then(function () { return rpcFirst2(name, args); }, function () { return null; }); }
+  var NUMBERING_RPC = { app_tower_directory: 1, app_line_identity: 1 };
+  function packRunning() { try { return typeof _lpkRun !== 'undefined' && !!_lpkRun; } catch (e) { return false; } }
   function rpcFirst2(name, args) {
+    if (NUMBERING_RPC[name] && packRunning()) return Promise.resolve(null);   // تنزيل حزمة خط: الترقيم والهوية من الخادم مباشرة، لا من كاش قد يكون قديماً
     var spec = RPC_READS[name]; if (!spec || !S.uid || S.uid !== uidNow() || S.purging || !S.meta['ready'] || !selected('index')) return Promise.resolve(null);
     var key = rpcKey(S.uid, name, args);
     return getOne('rpc', key).then(function (e) {
@@ -596,6 +599,7 @@
     putOne('rpc', key, { r: json, at: Date.now(), a: a, n: name, pf: a.p_from || null });
   }
   function rpcFallback(name, args) {   // الشبكة فشلت: آخر ردّ محفوظ لنفس الدالة والوسائط (أو الأقرب في p_from)
+    if (NUMBERING_RPC[name] && packRunning()) return Promise.resolve(null);
     var spec = RPC_READS[name]; if (!spec || !S.uid || S.uid !== uidNow() || !S.meta['ready']) return Promise.resolve(null);
     return getOne('rpc', rpcKey(S.uid, name, args)).then(function (e) { return e && e.r ? e.r : null; });
   }
@@ -656,6 +660,36 @@
       await sleep(2500);
     }
     return r;
+  }
+  /* ---------- تشخيص دليل الأبراج (قراءة فقط): خادم مباشر مقابل الكاش مقابل تكوين التطبيق ---------- */
+  function sameSet(a, b) { if (a.length !== b.length) return false; var x = {}; a.forEach(function (k) { x[k] = 1; }); return b.every(function (k) { return x[k]; }); }
+  function sumDir(r) {
+    if (!r || r.ok !== true || !Array.isArray(r.towers)) return { ok: false, code: safeCode(r && r.code) || 'bad_response' };
+    var ret = 0, noId = 0, noNum = 0, act = {};
+    r.towers.forEach(function (t) { if (!t) return; if (t.retired) ret++; if (!t.tower_id) noId++; if (t.number == null) noNum++; if (t.tower_id && !t.retired && t.number != null) act[String(t.number)] = 1; });
+    return { ok: true, rev: Number(r.topology_rev) || 0, total: r.towers.length, retired: ret, noId: noId, noNum: noNum, nums: Object.keys(act) };
+  }
+  function sumIdent(r) { if (!r || r.ok !== true || !r.towers || typeof r.towers !== 'object') return { ok: false, code: safeCode(r && r.code) || 'bad_response' }; return { ok: true, rev: Number(r.topology_rev) || 0, nums: Object.keys(r.towers).map(String) }; }
+  async function diagLine(line) {
+    var uid = S.uid, args = { p_line_name: line }, cfg = []; try { cfg = (getLineTowers(line) || []).map(function (t) { return String(t.num); }); } catch (e) {}
+    var cd = await getOne('rpc', rpcKey(uid, 'app_tower_directory', args)), ci = await getOne('rpc', rpcKey(uid, 'app_line_identity', args));
+    var cached = cd && cd.r ? { dir: sumDir(cd.r), ident: ci && ci.r ? sumIdent(ci.r) : null, at: cd.at } : null;
+    var ld = await csCall('app_tower_directory', args, { __lc: 1, __nosave: 1, timeout: 40000 }), li = await csCall('app_line_identity', args, { __lc: 1, __nosave: 1, timeout: 40000 });
+    var L = sumDir(ld), I = sumIdent(li), out = { line: line, cfg: cfg.length, at: Date.now(), cached: cached ? { total: cached.dir.total, active: (cached.dir.nums || []).length, ident: cached.ident && cached.ident.nums ? cached.ident.nums.length : null, rev: cached.dir.rev, at: cached.at } : null };
+    if (!L.ok || !I.ok) { out.verdict = 'live_read_failed'; out.live = { dirCode: L.ok ? null : L.code, identCode: I.ok ? null : I.code }; return out; }
+    var miss = cfg.filter(function (n) { return L.nums.indexOf(n) < 0; }), extra = L.nums.filter(function (n) { return cfg.indexOf(n) < 0; });
+    out.live = { total: L.total, active: L.nums.length, retired: L.retired, noId: L.noId, noNum: L.noNum, ident: I.nums.length, revDir: L.rev, revIdent: I.rev, identMatchesDir: sameSet(L.nums, I.nums) };
+    out.missingInLive = miss.length; out.missingSample = miss.slice(0, 12); out.extraInLive = extra.length; out.extraSample = extra.slice(0, 12);
+    var liveComplete = !miss.length && !extra.length && out.live.identMatchesDir && L.rev === I.rev;
+    var cacheDiffers = !!(cached && !sameSet(cached.dir.nums || [], L.nums));
+    out.cacheDiffers = cacheDiffers;
+    out.verdict = liveComplete ? (cacheDiffers ? 'stale_cache' : 'live_matches') : 'server_partial';
+    return out;
+  }
+  async function diagLines(lines) {
+    var res = [], rd = S.meta['ready'] || {};
+    for (var i = 0; i < lines.length && !S.cancel; i++) { try { res.push(await diagLine(lines[i])); } catch (e) { res.push({ line: lines[i], verdict: 'error' }); } if (S.cancel) break; }
+    rd = S.meta['ready'] || {}; rd.diagLines = res; rd.diagAt = Date.now(); await saveMeta('ready', rd); emit(); return res;
   }
   function tableFails(tabs) { var o = []; Object.keys(tabs || {}).forEach(function (t) { var r = tabs[t]; if (r && !r.ok && !r.forbidden) o.push({ t: t, code: safeCode(r.code || 'error') }); }); return o; }
   async function runPacks(mode, ctx) {
@@ -795,6 +829,7 @@
     var n = 0; Object.keys(S.meta).forEach(function (k) { if (k.indexOf('t:') === 0 && S.meta[k].complete) n += S.meta[k].count || 0; }); return n;
   }
   var CODE_AR = { busy: 'مشغول بعملية أخرى', partial: 'بعض الخطوط لم تُنزَّل حالتها', bad_response: 'ردّ الخادم لم يُقرأ كاملاً', index_partial: 'بعض الفهارس لم تُجلب', gps_index: 'فهرس GPS', gps_files: 'ملفات GPS', gps_verify: 'بصمات ملفات GPS', gps_empty: 'فهرس GPS فارغ', gps_download: 'GPS', map_missing: 'خريطة الأساس', network: 'انقطاع الاتصال', storage: 'تعذّر الحفظ على الجهاز', changed_during: 'تغيّرت السجلات أثناء التنزيل', view_mismatch: 'عرض الخادم أحدث', needs_base: 'ينتظر الجدول الأساس', session: 'تغيّرت الجلسة', cancel: 'أُوقف', server_error: 'خطأ من الخادم' };
+  var VERD_AR = { stale_cache: 'دليل مخزّن قديم (الخادم المباشر مكتمل ومطابق)', server_partial: 'الخادم المباشر نفسه ناقص أو غير مطابق (هويات مهيأة جزئياً)', live_matches: 'المباشر مطابق ولا فرق مع الكاش', live_read_failed: 'تعذّرت القراءة المباشرة', error: 'خطأ' };
   var STAGE_AR = { body: 'ردّ الخادم (HTTP 200) لكن انقطع/تأخر وصول جسم الردّ', parse: 'وصل جسم ليس JSON سليماً', shape: 'JSON بشكل غير متوقع', fetch: 'لم يصل ردّ (مهلة أو شبكة)', headers: 'لم تصل ترويسة الردّ' };
   var GPS_STAGE_AR = { index: 'فهرس GPS (gps-data/index.json)', files: 'ملفات الخطوط (KMZ/KML)', verify: 'التحقق من بصمات الملفات', empty: 'الفهرس المنشور بلا نقاط', basemap: 'خريطة الأساس (PMTiles)' };
   function reqText(x) {
@@ -810,6 +845,8 @@
       if (d.msg) L.push(esc(d.msg));
       if (d.det) { var g = d.det; if (g.http && !/HTTP/.test(d.msg || '')) L.push('HTTP ' + esc(g.http)); if (g.failedFiles && g.failedFiles.length) L.push('ملفات فاشلة (' + g.failedFiles.length + (g.total ? ' من ' + g.total : '') + '): ' + g.failedFiles.slice(0, 4).map(esc).join(' | ')); }
     } else if (id === 'lines' && d.det && d.det.length) {
+      L.push('<button class="btn btn-secondary" data-lc-dglines style="margin:4px 0">تشخيص دليل الأبراج (قراءة فقط)</button>');
+      if (rd.diagLines && rd.diagLines.length) rd.diagLines.slice(0, 40).forEach(function (x) { var v = VERD_AR[x.verdict] || x.verdict; L.push('<span dir="rtl" style="display:block"><b>' + esc(x.line) + '</b>: ' + esc(v) + ' — تكوين التطبيق ' + x.cfg + (x.live ? ' / خادم مباشر ' + (x.live.active != null ? x.live.active : '؟') + ' (هويات ' + (x.live.ident != null ? x.live.ident : '؟') + (x.live.noId ? '، بلا معرّف ' + x.live.noId : '') + ')' : '') + (x.cached ? ' / كاش ' + x.cached.active : ' / لا كاش') + (x.missingInLive ? ' — ناقص بالخادم ' + x.missingInLive + ' (مثلاً ' + esc((x.missingSample || []).slice(0, 8).join('، ')) + ')' : '') + (x.extraInLive ? ' — زائد بالخادم ' + x.extraInLive : '') + '</span>'); });
       L.push('<b>خطوط لم تُنزَّل حالتها (' + d.det.length + '):</b>');
       d.det.slice(0, 6).forEach(function (x) { L.push(esc(x.line) + ' — ' + esc(x.label || x.code) + (x.why ? ' (' + esc(x.why) + ')' : '')); });
     } else if (d.det && d.det.length && d.det[0].t) {
@@ -824,7 +861,7 @@
     var rd = S.meta['ready'] || {}, tabs = {};
     Object.keys(S.meta).forEach(function (k) { if (k.indexOf('t:') === 0) { var m = S.meta[k]; tabs[k.slice(2)] = { complete: !!m.complete, count: m.count || 0, job: m.job ? { kind: m.job.kind, mode: m.job.mode, count: m.job.count || 0 } : null, feed: m.seq != null }; } });
     var sec = {}; Object.keys(rd.sections || {}).forEach(function (k) { var x = rd.sections[k]; sec[k] = { ok: x.ok, code: x.code, lastOk: x.lastOk || null }; });
-    return JSON.stringify({ build: BUILD, at: new Date().toISOString(), online: navigator.onLine, ua: String(navigator.userAgent || '').slice(0, 110), ready: { at: rd.at || null, okAt: rd.okAt || null, lastTry: rd.lastTry || null, lastAnyOk: rd.lastAnyOk || null, gaps: rd.gaps || [], partial: !!rd.partial }, sections: sec, details: rd.details || {}, tables: tabs, storage: rd.storage || null }, null, 1);
+    return JSON.stringify({ build: BUILD, at: new Date().toISOString(), online: navigator.onLine, ua: String(navigator.userAgent || '').slice(0, 110), ready: { at: rd.at || null, okAt: rd.okAt || null, lastTry: rd.lastTry || null, lastAnyOk: rd.lastAnyOk || null, gaps: rd.gaps || [], partial: !!rd.partial }, sections: sec, details: rd.details || {}, tables: tabs, storage: rd.storage || null, diagLines: rd.diagLines || null }, null, 1);
   }
   function sectionState(sec) {
     var rd = S.meta['ready'] || {}, s = (rd.sections || {})[sec.id];
@@ -860,6 +897,7 @@
     q('[data-lc-dl]').onclick = function () { run('download'); };
     q('[data-lc-up]').onclick = function () { run('update'); };
     var dl = q('[data-lc-del]'); if (dl) dl.onclick = function () { if (confirm('تُحذف النسخة المحلية فقط (لا يُمسّ أي عمل معلّق ولا بيانات الخادم). متابعة؟')) { var u = uidNow(); S.cancel = true; purgeAccount(u).then(function () { return loadMeta(u); }).then(function () { S.cancel = false; S.msg = 'حُذفت النسخة المحلية. ما زال العمل المعلّق محفوظاً.'; emit(); }); } };
+    var dg = q('[data-lc-dglines]'); if (dg) dg.onclick = function () { var rd0 = S.meta['ready'] || {}, ls = ((rd0.details || {}).lines || {}).det || []; dg.disabled = true; dg.textContent = 'جارٍ القراءة…'; diagLines(ls.map(function (x) { return x.line; })).then(function () { paintPanel(); }); };
     var dc = q('[data-lc-diagcopy]'); if (dc) dc.onclick = function () { var ta = q('[data-lc-diagtxt]'), txt = diagReport(); var done = function () { dc.textContent = 'تم النسخ ✓'; }; try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(txt).then(done, function () { ta.select(); try { document.execCommand('copy'); done(); } catch (e) {} }); return; } } catch (e) {} try { ta.select(); document.execCommand('copy'); done(); } catch (e) {} };
     var c = q('[data-lc-cancel]'); if (c) c.onclick = function () { S.cancel = true; S.msg = 'يتوقف بعد انتهاء الخطوة الجارية.'; emit(); };
     q('[data-lc-auto]').onchange = function (e) { setAuto(e.target.checked); };
@@ -880,7 +918,7 @@
 
   root.LCopy = {
     SECTIONS: SECTIONS, read: read, afterWrite: afterWrite, rpcFirst: rpcFirst, rpcSave: rpcSave, rpcFallback: rpcFallback, rpcWrote: rpcWrote,
-    run: run, rpcFail: rpcFail, diagReport: diagReport, onLogin: onLogin, onLogout: onLogout, purgeAccount: purgeAccount, mountUI: mountUI, maybeAuto: maybeAuto, dropForbidden: dropForbidden,
+    run: run, diagLines: diagLines, rpcFail: rpcFail, diagReport: diagReport, onLogin: onLogin, onLogout: onLogout, purgeAccount: purgeAccount, mountUI: mountUI, maybeAuto: maybeAuto, dropForbidden: dropForbidden,
     onRoleChange: onRoleChange, isRpcRead: function (n) { return !!RPC_READS[n]; },
     canServe: function (t) { try { return !!(S.uid && S.uid === uidNow() && !S.purging && tableMeta(t) && selected(sectionOfTable(t))); } catch (e) { return false; } }, _evalQuery: evalQuery, _baghdadDay: baghdadDay, _state: S, _dueToday: dueToday, _tableMeta: tableMeta
   };
