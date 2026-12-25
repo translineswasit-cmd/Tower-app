@@ -367,7 +367,7 @@ async function loadData(force) {
   let cache = await cacheAll(uid); const dls = await dlAll(uid);   // N25-R42: نسخة «تنزيل نقاط الخط» المؤكَّدة منفصلة عن كاش القراءة
   let byLine = new Map(), info = { source: 'cache', at: null, missing: [], total: 0, withLoc: 0 };
   const wanted = lines ? lines.map(l => ({ name: l, key: lineKey(l) })) : null;
-  let fresh = null, offlineSnapshot = false;
+  let fresh = null, offlineSnapshot = false, snapAt = 0;
   if (navigator.onLine !== false && typeof CS_AUTH !== 'undefined' && CS_AUTH.token && typeof csCall === 'function') {
     try { const r = await csCall('app_tower_locations', { p_line_names: lines }, { timeout: 40000, __lc: force === true ? 1 : 0 }); if (r && r.ok === true && r.complete === true && Array.isArray(r.rows)) fresh = r; } catch (e) { fresh = null; }   // N25-R36: ردّ ناجح وكامل فقط يستبدل النطاق
   }
@@ -400,7 +400,7 @@ async function loadData(force) {
       dls.forEach((value, key) => {
         if (active.has(key) && dlOk(value) && value.at > ((groups.get(key) || {}).at || snapshot.at)) groups.set(key, value);
       });
-      cache = groups; offlineSnapshot = true;
+      cache = groups; offlineSnapshot = true; snapAt = Number(snapshot.at) || 0;
     }
   }
   if (!fresh && !offlineSnapshot) dls.forEach((v, k) => { const c = cache.get(k); if (dlOk(v) && (!c || (v.at || 0) >= (c.at || 0))) cache.set(k, v); });   // دون اتصال: الأحدث من (كاش القراءة، النسخة المنزّلة السليمة)
@@ -414,6 +414,7 @@ async function loadData(force) {
   // last locations confirmed by the server for THIS account (shown even if the cached/fresh list predates them)
   if (!fresh) try {   // الأوفلاين فقط: آخر ما أكّده الخادم لهذا الحساب؛ بعد ردّ كامل ناجح لا يُضاف شيء من النسخ المحلية
     const conf = tlocConfMine(); Object.keys(conf).forEach(id => { const c = conf[id]; if (!c || !(lines === null || lines.some(l => sameLine(l, c.line)))) return;
+      if (snapAt && Date.parse(c.at) <= snapAt) return;   // N25R51: ما أُكِّد قبل لقطة الخادم المنزّلة تعكسه اللقطة؛ برج أُرشف/أُعيد ترقيمه بعدها لا يُعاد من نسخة قديمة
       const ex = rows.findIndex(r => String(r.id) === id); const rec = { id, line: c.line, number: String(c.number), lat: Number(c.lat), lon: Number(c.lon), acc: c.acc == null ? null : Number(c.acc), at: c.at, src: c.src || 'field_capture' };
       if (ex < 0) { rows.push(rec); withLoc++; } else if (String(c.at) > String(rows[ex].at)) rows[ex] = rec; });
   } catch (e) {}

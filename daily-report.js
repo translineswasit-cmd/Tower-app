@@ -24,6 +24,7 @@ function resetDailyReportForm() {
   dailyReportRows = [];
 }
 
+let _drReturnMonth = null;   // N25R52: العودة من تقرير فُتح من الأرشيف إلى نفس الشهر (مرة واحدة)
 async function switchDailyReportTab(tab) {
   const requestId = ++dailyReportTabRequestSeq;
   document.getElementById('drTabNewBtn').classList.toggle('active', tab === 'new');
@@ -35,7 +36,8 @@ async function switchDailyReportTab(tab) {
   // واجهة تقرير الفترة قابلة للتفاعل قبل اكتمال تحميل الملف الكسول الخاص بها).
   document.getElementById('drPeriodView').style.display = 'none';
   if (tab === 'archive') {
-    delete document.getElementById('drArchiveBody').dataset.archiveMonth;
+    const _b = document.getElementById('drArchiveBody');
+    if (_drReturnMonth) { _b.dataset.archiveMonth = _drReturnMonth; _drReturnMonth = null; } else delete _b.dataset.archiveMonth;
     renderDailyReportArchive();
   }
   if (tab !== 'period') return;
@@ -89,6 +91,7 @@ async function deleteDailyReportFromArchive(id) {
 }
 
 async function openDailyReportFromArchive(id) {
+  try { const _b = document.getElementById('drArchiveBody'); _drReturnMonth = (_b && _b.dataset.archiveMonth) || null; } catch (e) {}
   try {
     const res = await sbFetch(`daily_reports?id=eq.${id}&select=id,report_date,rows`);
     const list = await res.json();

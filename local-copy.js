@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
   var DB_NAME = 'tower_local_copy', DB_V = 2, SEP = '\u0001';
-  var BUILD = 'tower-app-v335-C6r117-N25R51linecatalog1', PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, RETRY_MS = 30 * 60e3;
+  var BUILD = 'tower-app-v335-C6r119-N25R52monthlyarchive2', PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, RETRY_MS = 30 * 60e3;
   var SECTIONS = [
     { id: 'lines', label: 'الخطوط والأبراج (حالة الأبراج)', kind: 'packs' },
     { id: 'visual', label: 'أرشيف الكشوف البصرية وبيانات الخطوط', kind: 'tables', tables: ['inspections', 'latest_inspections', 'line_towers_custom', 'lines_info'] },

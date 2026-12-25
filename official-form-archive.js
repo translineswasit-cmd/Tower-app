@@ -19,11 +19,13 @@
 
 let _ofArchive = { rows: [], stale: false, at: null };
 
+let _ofReturn = null;   // N25R52: عند الرجوع من محرر سجل فُتح من الأرشيف نعود لنفس الشهر/البحث (مرة واحدة)
 function showThermalOfficialFormArchiveImpl() {
   pushLevel(showThermalOfficialFormHome);
   thermalShowView('thermalOfficialFormArchiveView');
-  delete document.getElementById('officialFormArchiveBody').dataset.archiveMonth;
-  document.getElementById('officialFormArchiveSearch').value = '';
+  const _b = document.getElementById('officialFormArchiveBody'), _q = document.getElementById('officialFormArchiveSearch');
+  if (_ofReturn) { if (_ofReturn.m) _b.dataset.archiveMonth = _ofReturn.m; else delete _b.dataset.archiveMonth; _q.value = _ofReturn.q || ''; _ofReturn = null; }
+  else { delete _b.dataset.archiveMonth; _q.value = ''; }
   renderOfficialFormArchive();
 }
 async function renderOfficialFormArchive() {
@@ -31,7 +33,7 @@ async function renderOfficialFormArchive() {
   body.innerHTML = '<div class="empty-state">⏳ جاري التحميل...</div>';
   let rows, stale = false, at = null;
   try {
-    rows = await fetchAllPages('thermal_official_forms?select=*&order=inspection_date.desc');
+    rows = await fetchAllPages('thermal_official_forms?select=*&order=inspection_date.desc,id.desc');
     at = Date.now(); docqCachePut('thermal_form', rows, false);
   } catch (e) { const c = docqCacheGet('thermal_form'); rows = c.rows; stale = true; at = c.at; }
   _ofArchive = { rows, stale, at };
@@ -94,6 +96,7 @@ async function openOfficialFormFromArchiveImpl(id, tok) {
     if (!f) { showToast('❌ غير موجود (ولا نسخة محلية له)', 'error'); return; }
     await thermalEnsure(['officialForm']);          // المحرر يُحمَّل هنا فقط (فتح سجل)، لا عند فتح الأرشيف
     if (!thNavOk(tok)) return;                      // غادر المستخدم الشاشة أثناء الجلب/التحميل: لا نفتح المحرر
+    try { const _b = document.getElementById('officialFormArchiveBody'), _q = document.getElementById('officialFormArchiveSearch'); _ofReturn = { m: (_b && _b.dataset.archiveMonth) || '', q: (_q && _q.value) || '' }; } catch (e) {}
     openOfficialFormRecordInEditor(f, pend, source);
   } catch (e) { showToast('❌ تعذر الفتح', 'error'); }
 }
