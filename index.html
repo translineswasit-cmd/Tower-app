@@ -2685,7 +2685,7 @@ async function csRpc(name, args, opt) {
       try { if (window.LCopy) { if (_lc) { if (json.ok === true && !(opt && opt.__nosave)) _lc.rpcSave(name, args, json); } else if (json.ok === true) window.LCopy.rpcWrote(name); } } catch (e) {}
       return json;
     }
-    // N25R50localcopy7: تشخيص بلا بيانات: أين فشل الردّ (قراءة الجسم / تحليل JSON / شكل غير متوقع)
+    // N25R50localcopy8: تشخيص بلا بيانات: أين فشل الردّ (قراءة الجسم / تحليل JSON / شكل غير متوقع)
     const _bytes = _mTxt ? _mTxt.length : 0;
     const _out = { ok: false, code: res.ok ? 'bad_response' : ('http_' + res.status), http: res.status, stage: _stage === 'parse' && json !== null ? 'shape' : _stage, bytes: _bytes, ms: Date.now() - _t0, why: _mErrN || null };   // حقول تقنية فقط: لا بداية جسم ولا رسائل خادم
     try { if (window.LCopy && window.LCopy.rpcFail) window.LCopy.rpcFail(name, args, _out); } catch (e) {}

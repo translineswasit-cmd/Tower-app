@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
   var DB_NAME = 'tower_local_copy', DB_V = 2, SEP = '\u0001';
-  var BUILD = 'tower-app-v335-C6r114-N25R50localcopy7', PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, PACK_REFRESH_MS = 7 * 86400e3, RETRY_MS = 30 * 60e3;
+  var BUILD = 'tower-app-v335-C6r115-N25R50localcopy8', PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, PACK_REFRESH_MS = 7 * 86400e3, RETRY_MS = 30 * 60e3;
   var SECTIONS = [
     { id: 'lines', label: 'الخطوط والأبراج (حالة الأبراج)', kind: 'packs' },
     { id: 'visual', label: 'أرشيف الكشوف البصرية وبيانات الخطوط', kind: 'tables', tables: ['inspections', 'latest_inspections', 'line_towers_custom', 'lines_info'] },
@@ -579,11 +579,14 @@
   function dayDiff(a, b) { var x = Date.parse(a), y = Date.parse(b); return isNaN(x) || isNaN(y) ? 1e9 : Math.abs(x - y) / 86400e3; }
   // قبل الشبكة: يرجع كائن ردّ مخزّن أو null
   function rpcFirst(name, args) { return (S.loading || Promise.resolve()).then(function () { return rpcFirst2(name, args); }, function () { return null; }); }
+  /* فهارس يحتاجها قسم بعينه: تُنزَّل مع القسم نفسه، فيعمل أرشيف الكشوف (تصفّح خط ← تاريخ) بلا اختيار قسم «الفهارس» */
+  var RPC_OWNER = { app_visual_archive_index: 'visual', app_line_names: 'visual', app_op_marks: 'visual', app_lines_info_read: 'visual', app_departure_index: 'dep' };
+  function rpcSelected(name) { var o = RPC_OWNER[name]; return selected('index') || !!(o && selected(o)); }
   var NUMBERING_RPC = { app_tower_directory: 1, app_line_identity: 1 };
   function packRunning() { try { return typeof _lpkRun !== 'undefined' && !!_lpkRun; } catch (e) { return false; } }
   function rpcFirst2(name, args) {
     if (NUMBERING_RPC[name] && packRunning()) return Promise.resolve(null);   // تنزيل حزمة خط: الترقيم والهوية من الخادم مباشرة، لا من كاش قد يكون قديماً
-    var spec = RPC_READS[name]; if (!spec || !S.uid || S.uid !== uidNow() || S.purging || !S.meta['ready'] || !selected('index')) return Promise.resolve(null);
+    var spec = RPC_READS[name]; if (!spec || !S.uid || S.uid !== uidNow() || S.purging || !S.meta['ready'] || !rpcSelected(name)) return Promise.resolve(null);
     var key = rpcKey(S.uid, name, args);
     return getOne('rpc', key).then(function (e) {
       if (!e || !e.r) return null;
@@ -605,7 +608,7 @@
   }
   function rpcWrote(name) { if (RPC_WRITE_RE.test(name) && !RPC_READS[name]) bump(); }
 
-  async function syncRpc(ctx) {
+  async function syncRpc(ctx, owner) {   // owner: قسم بعينه (visual/dep) ينزّل فهارسه فقط؛ بدونه: قسم الفهارس ينزّل الباقي ويترك ما يملكه قسم مختار
     var uid = ctx.uid, list = (await getAllByPrefix('rpc', uid + SEP)) || [], done = 0, fail = 0;
     var seeds = [['app_lines_info_read', {}], ['app_line_names', {}], ['app_home_layout_get', {}], ['app_gps_reference_points', {}], ['app_op_marks', { p_line_name: null }], ['app_departure_index', {}]];
     var d = new Date(Date.now() - 0); d.setMonth(d.getMonth() - 6); seeds.push(['app_visual_archive_index', { p_from: d.toISOString().split('T')[0] }]);
@@ -614,6 +617,8 @@
     if (names.length) seeds.push(['app_tower_locations', { p_line_names: names }]);
     var all = new Map(); list.forEach(function (e) { if (e.v && e.v.n && e.v.a) all.set(rpcKey(uid, e.v.n, e.v.a), [e.v.n, e.v.a]); });
     seeds.forEach(function (s) { all.set(rpcKey(uid, s[0], s[1]), s); });
+    function mine(name) { var o = RPC_OWNER[name]; return owner ? o === owner : !(o && selected(o)); }
+    Array.from(all.keys()).forEach(function (k) { if (!mine(all.get(k)[0])) all.delete(k); });
     var items = Array.from(all.values()), i = 0, failedNames = [], netStreak = 0;
     for (; i < items.length; i++) {
       if (S.cancel || uid !== uidNow()) return { ok: false, code: S.cancel ? 'cancel' : 'session', done: done };
@@ -643,6 +648,10 @@
         if (r.code === 'network' || r.code === 'session' || r.code === 'cancel' || r.code === 'storage') return res;   // فشل التخزين: لا نتابع (ولا نشتق عرضاً من نسخة قديمة)
       }
       if (res.forbidden === sec.tables.length) { res.ok = true; res.allForbidden = true; }
+      if (res.ok && !res.allForbidden && Object.keys(RPC_OWNER).some(function (n) { return RPC_OWNER[n] === sec.id; })) {   // فهارس هذا القسم (أرشيف الكشوف/المغادرات)
+        ctx.msg(sec.label + ' · الفهارس'); var rr = await syncRpc(ctx, sec.id);
+        if (!rr.ok) { res.ok = false; res.code = rr.code; res.failed = (rr.failedNames || []).slice(); res.rpc = rr; }
+      }
       return res;
     }
     if (sec.kind === 'rpc') { ctx.msg(sec.label); var r2 = await syncRpc(ctx); return r2; }
