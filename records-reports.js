@@ -1100,6 +1100,7 @@ async function generateUnifiedReportPDF() {
 let hubBrowseType = null; // 'visual' | 'thermal' | 'treat'
 let hubSelectedLine = null;
 let hubSelectedDate = null;
+let hubDayIndex = null;
 
 function showHubView(id) {
   ['hubHomeView','hubLinesView','hubDatesView','hubDetailView'].forEach(v => {
@@ -1110,7 +1111,7 @@ function showHubView(id) {
 
 async function openRecordsHub() {
   showHubView('hubHomeView');
-  hubBrowseType = null; hubSelectedLine = null; hubSelectedDate = null;
+  hubBrowseType = null; hubSelectedLine = null; hubSelectedDate = null; hubDayIndex = null;
   await openReportsPage(); // يهيّئ فلاتر ونتائج قسم التصدير (كما هو تماماً)
 }
 
@@ -1146,7 +1147,7 @@ function _hubLvDates() { _hubSeq++; showHubView('hubDatesView'); }
 let _hubSeq = 0;   // يزيد مع كل تنقّل/رجوع/خروج: أي ردّ بدأ قبله يُهمَل
 function _hubV0() { return { mode: null, lines: [], line: null, dates: [], date: null, towers: [] }; }
 let _hubV = _hubV0();
-function hubVisualReset() { _hubSeq++; _hubV = _hubV0(); }
+function hubVisualReset() { _hubSeq++; _hubV = _hubV0(); hubDayIndex = null; }
 function hubVoided(id) { try { return typeof opsIsVoided === 'function' && opsIsVoided(id); } catch (e) { return false; } }
 function hubCutoffDate() { const d = new Date(); d.setMonth(d.getMonth() - 6); return d.toISOString().split('T')[0]; }
 const HUB_LIGHT_FIELDS = 'id,line_name,tower_number,tower_id,tower_type,created_by_name,created_at,inspection_date,sev_foundation,sev_iron,sev_insulator,sev_wires,sev_ground,sev_fire';
@@ -1324,12 +1325,119 @@ const HUB_TYPE_LABELS = { visual: '👁️ الكشف البصري', thermal: '�
 async function openHubBrowse(type) {
   hubBrowseType = type;
   pushLevel(_hubLvHome);
-  showToast('⏳ جاري التحميل...');
-  if (type === 'visual') return hubVisualOpen();   // v335-C6r11 (N03): فهرس خفيف فوراً بدل تحميل كل السجلات
-  if (type === 'treat') return hubTreatOpen();   // v335-C6r21 (P01-B1): لا loadTreatments؛ الخطوط من LINES_DATA والتواريخ عند اختيار الخط
-  if (type === 'thermal') await Promise.all([loadThermalArchive().catch(()=>{}), loadReportThermalForms().catch(()=>{})]);
-  renderHubLines();
+  await hubLoadChronological(type);
+}
+
+async function hubLoadChronological(type) {
+  const seq = ++_hubSeq, session = _reportSess();
+  const alive = () => seq === _hubSeq && _reportSessOk(session) && hubBrowseType === type;
+  hubDayIndex = null;
+  hubSelectedLine = hubSelectedDate = null;
   showHubView('hubLinesView');
+  const list = document.getElementById('hubLinesList');
+  list.textContent = 'جاري تحميل تواريخ الأرشيف…';
+  let days = [], partial = false;
+  try {
+    if (type === 'visual') {
+      _hubV = _hubV0();
+      const cutoff = hubCutoffDate();
+      await Promise.all([
+        opsLoadMarks().catch(() => {}),
+        fetchAllPages(`inspections?select=id,line_name,tower_number,inspection_date&inspection_date=gte.${cutoff}&order=created_at.desc`).then(rows => { days = rows; })
+      ]);
+      if (!alive()) return;
+      _hubV.mode = 'remote';
+      days = days.filter(r => !hubVoided(r.id)).map(r => [r.inspection_date, r.line_name]);
+    } else if (type === 'treat') {
+      await featLoadModule('hist');
+      if (!alive()) return;
+      hubTreatReset();
+      _hubTreat = { sess: session, slim: null, line: null, partial: false, day: null };
+      let rows;
+      try {
+        rows = await histFetchAll({}, { select: 'id,line_name,treatment_date,created_at', batch: HIST_SLIM_BATCH, alive, max: HUB_TREAT_INDEX_CAP });
+      } catch (e) {
+        if (!e.capped) throw e;
+        rows = histMarkRows(e.rows); partial = true;
+      }
+      if (!alive()) return;
+      days = rows.map(r => [r.treatment_date, r.line_name]);
+    } else {
+      await Promise.all([loadThermalArchive(), loadReportThermalForms()]);
+      if (!alive()) return;
+      days = [...getHubGroups('thermal').values()].map(g => [g.date, g.line_name]);
+    }
+  } catch (e) {
+    if (!alive()) return;
+    if (type === 'visual' && navigator.onLine === false) {
+      _hubV.mode = 'local';
+      if (!(records && records.length)) { try { records = JSON.parse(localStorage.getItem(DB_KEY) || '[]'); } catch (e) { records = []; } }
+      days = [...getHubGroups('visual').values()].map(g => [g.date, g.line_name]);
+      partial = true;
+    } else {
+      list.textContent = 'تعذّر تحميل الأرشيف';
+      const retry = document.createElement('button');
+      retry.className = 'btn-sm btn-primary'; retry.textContent = 'إعادة المحاولة';
+      retry.onclick = () => hubLoadChronological(type);
+      list.appendChild(retry); return;
+    }
+  }
+  const index = new Map();
+  days.forEach(([date, line]) => {
+    if (!date || !line) return;
+    if (!index.has(date)) index.set(date, new Set());
+    index.get(date).add(line);
+  });
+  hubDayIndex = index;
+  const dates = [...index.keys()].sort((a, b) => b.localeCompare(a));
+  list.innerHTML = `<div class="page-title" style="grid-column:1/-1">${HUB_TYPE_LABELS[type]} — اختر التاريخ</div>`;
+  if (partial) {
+    const msg = document.createElement('p');
+    msg.textContent = type === 'treat' ? 'تظهر أحدث التواريخ ضمن حد عرض الأرشيف.' : 'تُعرض التواريخ المحفوظة على هذا الجهاز.';
+    list.appendChild(msg);
+  }
+  if (!dates.length) { list.append('لا توجد بيانات'); return; }
+  dates.forEach(date => hubChronologicalCard(list, date, '📅', () => hubShowDayLines(date)));
+}
+
+function hubChronologicalCard(list, label, icon, open) {
+  const card = document.createElement('button');
+  card.type = 'button'; card.className = 'card';
+  const image = document.createElement('span'); image.className = 'icon'; image.textContent = icon;
+  const text = document.createElement('span'); text.className = 'label'; text.textContent = label;
+  card.append(image, text); card.onclick = open; list.appendChild(card);
+}
+
+function hubShowDayLines(date) {
+  if (!hubDayIndex || !hubDayIndex.has(date)) return;
+  hubSelectedDate = date;
+  pushLevel(_hubLvLines);
+  renderHubDayLines();
+  showHubView('hubDatesView');
+}
+
+function renderHubDayLines() {
+  const list = document.getElementById('hubDatesList');
+  list.innerHTML = '<div class="page-title" style="grid-column:1/-1"></div>';
+  list.firstChild.textContent = hubSelectedDate + ' — اختر الخط';
+  const date = hubSelectedDate;
+  const lines = sortLineNames([...hubDayIndex.get(date)]);
+  let previous = null;
+  lines.forEach(line => {
+    const voltage = lineVoltageForOrder(line);
+    if (previous !== null && voltage !== previous) {
+      const separator = document.createElement('hr');
+      separator.style.gridColumn = '1/-1'; separator.style.width = '100%';
+      list.appendChild(separator);
+    }
+    previous = voltage;
+    hubChronologicalCard(list, line, '⚡', () => {
+      hubSelectedLine = line;
+      if (hubBrowseType === 'visual') _hubV.line = line;
+      if (hubBrowseType === 'treat' && _hubTreat) _hubTreat.line = line;
+      openHubDetail(date);
+    });
+  });
 }
 
 function renderHubLines() {
@@ -1354,6 +1462,7 @@ function openHubDates(line) {
 }
 
 function renderHubDates() {
+  if (hubDayIndex && hubDayIndex.has(hubSelectedDate)) { renderHubDayLines(); return; }
   let groups;
   if (hubBrowseType === 'treat') return hubTreatRenderDates();
   if (hubBrowseType === 'visual' && _hubV.mode === 'remote') {
@@ -1487,7 +1596,7 @@ function hubTreatInvalidate() {
   if (hubBrowseType !== 'treat') { hubTreatReset(); return; }
   const dv = document.getElementById('hubDetailView'), dt = document.getElementById('hubDatesView');
   if (dv && dv.style.display !== 'none' && hubSelectedDate) { hubTreatLoadDay(hubSelectedLine, hubSelectedDate); return; }
-  if (dt && dt.style.display !== 'none' && hubSelectedLine) { hubTreatLoadDates(hubSelectedLine); return; }
+  if (dt && dt.style.display !== 'none' && hubSelectedLine && !hubDayIndex) { hubTreatLoadDates(hubSelectedLine); return; }
   H.slim = null; H.day = null;
 }
 function hubTreatRetry() {
@@ -1682,4 +1791,3 @@ async function exportHubGroupNow() {
   onReportTowersModeChange();
   await generateUnifiedReportPDF();
 }
-

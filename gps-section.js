@@ -306,8 +306,23 @@ function paintData() {
   const dr = el('gxDraft'); if (dr) { const n = diffCount(); dr.innerHTML = n ? '✏️ <b>' + n + '</b> تغيير غير منشور (مسودة)' + (S.conflict ? ' · <span class="gxe">⚠️ نُشر إصدار أحدث (' + (S.pub ? S.pub.rev : '') + ') بعد أساس مسودتك؛ التصدير سيتجاوزه — راجع قبل الرفع</span>' : '') : 'لا تغييرات غير منشورة.'; }
 }
 function paintLineSelect() {
-  const s = el('gxLine'); if (!s) return; const keep = S.sel;
-  s.innerHTML = '<option value="">— كل الخطوط المحمّلة (عرض عام) —</option>' + S.lines.map(l => '<option value="' + esc(l.key) + '">' + esc(l.name) + ' (' + l.n + ')' + (l.kind === 'ref' ? ' — مرجع' : '') + (l.local ? '' : ' ⬇') + '</option>').join(''); s.value = keep || '';
+  const s = el('gxLine'); if (!s) return;
+  s.innerHTML = '<option value="">— كل الخطوط المحمّلة (عرض عام) —</option>';
+  const groups = new Map();
+  const voltageOf = line => lineVoltageForOrder(line.cfgName || line.name) || lineVoltageForOrder(line.name);
+  sortLineRows(S.lines, l => l.name, voltageOf).forEach(line => {
+    const voltage = voltageOf(line);
+    if (!groups.has(voltage)) {
+      const group = document.createElement('optgroup');
+      group.label = voltage ? voltage + ' ك.ف' : 'جهد غير محدد';
+      groups.set(voltage, group); s.appendChild(group);
+    }
+    const option = document.createElement('option');
+    option.value = line.key;
+    option.textContent = line.name + ' (' + line.n + ')' + (line.kind === 'ref' ? ' — مرجع' : '') + (line.local ? '' : ' ⬇');
+    groups.get(voltage).appendChild(option);
+  });
+  s.value = S.sel || '';
 }
 function paintLineInfo() {
   const b = el('gxLineInfo'), c = el('gxChips'); if (!b || !c) return;
@@ -330,6 +345,7 @@ async function ensureLine(L) {
   msg('⏳ جاري تنزيل ملف الخط…'); const o = await syncFiles([L.file]);
   if (o.err.length) { msg('❌ ' + o.err.join(' · '), 'gxe'); return false; } msg(''); paintAll(); return true;
 }
+registerLineSelector('gps', () => { if (S.shown) { rebuildEff(); paintAll(); } });
 function paintAll() { paintData(); paintLineSelect(); paintLineInfo(); paintSheet(); paintNear(); requestDraw(); }
 async function doSync(manual) {
   if (S.syncing || S.omBusy) return; S.syncing = true; setSync('busy', 'جاري فحص المستودع…');

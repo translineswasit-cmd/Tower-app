@@ -249,6 +249,8 @@ async function renderTelegramLog() {
     let data = await fetchAllPages('work_telegrams?select=*&order=created_at.desc');
     if (!tgReqOk(rq)) return;
 
+    fillLineSelect(document.getElementById('tgFilterLine'), { names: [...new Set(data.map(r => r.line_name).filter(Boolean))], placeholder: '-- كل الخطوط --' });
+    data.sort((a, b) => archiveLineOrder(a, b, 'created_at'));
     if (statusFilter) data = data.filter(r => r.status === statusFilter);
     if (lineFilter) data = data.filter(r => r.line_name === lineFilter);
 
@@ -279,12 +281,6 @@ async function renderTelegramLog() {
         </div>
       </div>`;
     }).join('');
-
-    const lineFilterSel = document.getElementById('tgFilterLine');
-    const currentLine = lineFilterSel.value;
-    const uniqueLines = sortLineNames([...new Set(data.map(r => r.line_name).filter(Boolean))]);   // N25-R6s
-    lineFilterSel.innerHTML = '<option value="">-- كل الخطوط --</option>' +
-      uniqueLines.map(n => `<option value="${n}" ${n===currentLine?'selected':''}>${n}</option>`).join('');
 
   } catch { if (tgReqOk(rq)) body.innerHTML = '<div class="empty-state">⚠️ تعذر التحميل</div>'; }
 }

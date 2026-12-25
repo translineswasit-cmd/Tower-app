@@ -274,7 +274,7 @@ async function searchWorkOrders() {
   }
   // فلترة محلية موحّدة (الاسم داخل jsonb + قيم السجلات المعلّقة المعدّلة) بعد دمج المعلّق فوق المؤكَّد دون إخفاء أي سجل مؤكَّد
   rows = woLocalFilter(docqMerge('work_order', stale ? woLocalFilter(rows, f) : rows), f)
-    .sort((a, b) => String(b.work_date || '').localeCompare(String(a.work_date || '')));
+    .sort((a, b) => archiveLineOrder(a, b, 'work_date'));
   woSearchStale = { stale, at };
   woSearchResults = rows;
   document.getElementById('woSearchResultCount').textContent = `📋 عدد أوراق الواجب المطابقة: ${rows.length}` + (stale ? ' (من ذاكرة الجهاز — قد تكون قديمة)' : '');

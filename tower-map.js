@@ -353,23 +353,23 @@ async function topoFromMap(line, opts, r) {
 }
 window.tmapTopoApplied = function (line) {   // بعد اعتماد تغيير الترقيم: عداد الخط والعلامات والأرقام تُحدَّث فوراً
   S.pop = null; S.hl = null; try { hidePop(); } catch (e) {}
-  if (S.open) { S.typeMemo = new Map(); try { csLineIdentLoad(line); } catch (e) {} loadData(); }
+  if (S.open) { S.typeMemo = new Map(); try { csLineIdentLoad(line); } catch (e) {} loadData(true); }
   S.dirty = true;
 };
 
 // ---------- data ----------
 function selectedLines() { return S.mode === 'all' ? null : (S.mode === 'single' ? S.sel.slice(0, 1) : S.sel.slice()); }
 function rowOf(a) { return { id: a[0], line: a[1], number: String(a[2]), lat: Number(a[3]), lon: Number(a[4]), acc: a[5] == null ? null : Number(a[5]), at: a[6], src: a[7] }; }
-async function loadData() {
+async function loadData(force) {
   const my = ++S.seq, uid = uidNow(), lines = selectedLines(); S.uid = uid;
   if (lines && !lines.length) { S.rows = []; deriveTowers(); S.pend = []; S.info = { source: null, at: null, missing: [], total: 0, withLoc: 0, empty: true }; paint(); return; }
   S.loading = true; paint();
-  const cache = await cacheAll(uid), dls = await dlAll(uid);   // N25-R42: نسخة «تنزيل نقاط الخط» المؤكَّدة منفصلة عن كاش القراءة
+  let cache = await cacheAll(uid); const dls = await dlAll(uid);   // N25-R42: نسخة «تنزيل نقاط الخط» المؤكَّدة منفصلة عن كاش القراءة
   let byLine = new Map(), info = { source: 'cache', at: null, missing: [], total: 0, withLoc: 0 };
   const wanted = lines ? lines.map(l => ({ name: l, key: lineKey(l) })) : null;
-  let fresh = null;
+  let fresh = null, offlineSnapshot = false;
   if (navigator.onLine !== false && typeof CS_AUTH !== 'undefined' && CS_AUTH.token && typeof csCall === 'function') {
-    try { const r = await csCall('app_tower_locations', { p_line_names: lines }, { timeout: 40000 }); if (r && r.ok === true && r.complete === true && Array.isArray(r.rows)) fresh = r; } catch (e) { fresh = null; }   // N25-R36: ردّ ناجح وكامل فقط يستبدل النطاق
+    try { const r = await csCall('app_tower_locations', { p_line_names: lines }, { timeout: 40000, __lc: force === true ? 1 : 0 }); if (r && r.ok === true && r.complete === true && Array.isArray(r.rows)) fresh = r; } catch (e) { fresh = null; }   // N25-R36: ردّ ناجح وكامل فقط يستبدل النطاق
   }
   if (my !== S.seq || uid !== uidNow()) return;     // اختيار أحدث/حساب مختلف: ردّ قديم يُهمَل
   if (fresh) {
@@ -386,7 +386,24 @@ async function loadData() {
     puts.forEach(p => cache.set(p.key, Object.assign({ uid }, p)));
     info = { source: 'server', at: now, missing: [], total: 0, withLoc: 0 };
   }
-  if (!fresh) dls.forEach((v, k) => { const c = cache.get(k); if (dlOk(v) && (!c || (v.at || 0) >= (c.at || 0))) cache.set(k, v); });   // دون اتصال: الأحدث من (كاش القراءة، النسخة المنزّلة السليمة)
+  if (!fresh && navigator.onLine === false && window.LCopy) {
+    const snapshot = await window.LCopy.rpcFirst('app_tower_locations', { p_line_names: null }, true).catch(() => null);
+    const saved = snapshot && snapshot.response;
+    if (my !== S.seq || uid !== uidNow()) return;
+    if (saved && saved.ok && saved.complete && Array.isArray(saved.rows) && Array.isArray(saved.lines)) {
+      const groups = new Map(saved.lines.map(l => [lineKey(l.line_name), {
+        line: l.line_name, rows: [], total: l.total, rev: l.topology_rev, at: snapshot.at
+      }]));
+      saved.rows.forEach(a => { const r = rowOf(a), g = groups.get(lineKey(r.line)); if (g) g.rows.push(r); });
+      const active = new Set(lineCatalogNames().map(lineKey));
+      cache.forEach((value, key) => { if (active.has(key) && value.at > snapshot.at) groups.set(key, value); });
+      dls.forEach((value, key) => {
+        if (active.has(key) && dlOk(value) && value.at > ((groups.get(key) || {}).at || snapshot.at)) groups.set(key, value);
+      });
+      cache = groups; offlineSnapshot = true;
+    }
+  }
+  if (!fresh && !offlineSnapshot) dls.forEach((v, k) => { const c = cache.get(k); if (dlOk(v) && (!c || (v.at || 0) >= (c.at || 0))) cache.set(k, v); });   // دون اتصال: الأحدث من (كاش القراءة، النسخة المنزّلة السليمة)
   S.dlInfo = dls;
   const useKeys = wanted ? wanted.map(w => w.key) : Array.from(cache.keys());
   let oldest = null;
@@ -729,6 +746,12 @@ window.showTowerMapImpl = function (tok) {
   if (S.ro) { try { S.ro.disconnect(); } catch (e) {} S.ro = null; try { S.ro = new ResizeObserver(() => resize()); S.ro.observe(el('tmWrap')); } catch (e) {} }
   setTimeout(() => { resize(); if (S.sel.length || S.mode === 'all') loadData(); else paint(); }, 0);
 };
+registerLineSelector('towerMap', () => {
+  if (!S.open) return;
+  const active = new Set(lineCatalogNames());
+  S.sel = S.sel.filter(name => active.has(name));
+  S.typeMemo = new Map(); buildSelectors(); updModeUi();
+});
 window.tmapIsOpen = function () { const root = document.getElementById('towerMapView'); return !!(S.open && root && root.style.display !== 'none'); };
 window.tmapLeave = function () { S.locTok++; streetsRevoke(); S.open = false; S.user = null; S.locMsg = ''; S.pop = null; S.nearest = []; try { if (S.ro) S.ro.disconnect(); } catch (e) {} const root = document.getElementById('towerMapView'); if (root && root.style.display !== 'none') root.style.display = 'none'; };
 window.__tmapDrawn = function () { return S.drawn.map(d => ({ x: d.x, y: d.y, kind: d.kind, n: d.items ? d.items.length : 0, fill: d.fill || null, num: d.row ? d.row.number : null, line: d.row ? d.row.line : null })); };

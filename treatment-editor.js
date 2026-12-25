@@ -95,7 +95,7 @@ function populateTreatLines() {
   const sel = document.getElementById('treatLine');
   const _prevTreatLine = sel.value; // v335: نحافظ على الخط المختار إن بقي ضمن القائمة
   if (csLiveEnabled()) {   // N25-R6s3: الحالة الحيّة = الفهرس الموحّد (مدمجة + مُهيَّأة + ما في الفهرس المحلي)؛ يُعاد البناء فقط إن تغيّر ويُحفظ الاختيار بالاسم
-    const r = fillLineSelect(sel, { placeholder: '-- اختر الخط --', grouped: true, extra: Object.keys(latestRecordsIndex || {}) });
+    const r = fillLineSelect(sel, { placeholder: '-- اختر الخط --', grouped: true });
     if (r.lost) onTreatLineChange();
     return;
   }

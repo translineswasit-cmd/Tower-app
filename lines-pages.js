@@ -215,6 +215,15 @@ function renderLinesStatus() {
   _ls.html = cardHtml; body.dataset.lsSig = _lsLayoutSig(filter, filtered);
 }
 
+registerLineSelector('linesPages', () => {
+  const page = document.getElementById('page-lines');
+  if (!page || !page.classList.contains('active')) return;
+  const details = document.getElementById('linesInfoView');
+  const status = document.getElementById('linesStatusView');
+  if (details && details.style.display !== 'none') renderLinesInfo();
+  if (status && status.style.display !== 'none') renderLinesStatus();
+});
+
 // قراءة خط واحد من مخزن الحالة ثم إعادة رسم الصفحة (طلب واحد)
 async function loadLineStatusOne(lineName) {
   const tok = featTok('lpg', true);
@@ -926,7 +935,16 @@ async function lpkDownload(line) {
     return { ok: true, pack: back, mode: numMode ? 'number' : 'identity' };
   } catch (er) { return fail(navigator.onLine ? 'read' : 'network'); }
 }
-function lpkStartCur() { const l = currentDrilldownLine; if (!l) return; _lpkDelArm[l] = false; lpkDownload(l).then(r => { if (r && r.ok) { try { showToast('✅ اكتملت حزمة الخط للاستخدام دون اتصال', 'success'); } catch (e) {} } else if (r && r.code !== 'busy') { try { showToast('⚠️ ' + (LPK_ERR[r.code] || 'فشل التنزيل') + ' — الحزمة السابقة (إن وُجدت) بقيت كما هي', 'error'); } catch (e) {} } }); lpkBarRefresh(l); }
+async function lpkStartCur() {
+  const line = currentDrilldownLine; if (!line) return;
+  _lpkDelArm[line] = false;
+  const fresh = navigator.onLine && await refreshLineConfiguration();
+  if (currentDrilldownLine !== line) return;
+  const result = fresh ? await lpkDownload(line) : { ok: false, code: 'line_config' };
+  if (result.ok) showToast('✅ اكتملت حزمة الخط للاستخدام دون اتصال', 'success');
+  else if (result.code !== 'busy') showToast('⚠️ ' + (LPK_ERR[result.code] || 'تعذّر تحديث تكوين الخط') + ' — آخر حزمة محفوظة باقية', 'error');
+  lpkBarRefresh(line);
+}
 function lpkCancelCur() { if (_lpkRun) { _lpkRun.cancelled = true; _lpkRun = null; } if (currentDrilldownLine) lpkBarRefresh(currentDrilldownLine); }
 async function lpkDeleteCur() {
   const l = currentDrilldownLine; if (!l) return;

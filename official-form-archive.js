@@ -40,7 +40,7 @@ function renderOfficialFormArchiveList() {
   const term = ((document.getElementById('officialFormArchiveSearch') || {}).value || '').trim();
   let list = docqMerge('thermal_form', _ofArchive.rows || []);
   if (term) list = list.filter(f => [f.line_name, f.inspection_date, f.created_by].some(v => String(v || '').includes(term)));
-  list.sort((a, b) => String(b.inspection_date || '').localeCompare(String(a.inspection_date || '')));
+  list.sort((a, b) => archiveLineOrder(a, b, 'inspection_date'));
   const esc = (v) => String(v == null ? '' : v).replace(/</g, '&lt;');
   const banner = _ofArchive.stale ? docqStaleBanner(_ofArchive.at) : '';
   if (!list.length) { body.innerHTML = banner + '<div class="empty-state">' + (term ? 'لا نتائج مطابقة' : 'لا توجد استمارات محفوظة بعد') + '</div>'; return; }

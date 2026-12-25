@@ -236,7 +236,7 @@ function histRender() {
     body.innerHTML = '<div class="empty-state" role="status">لا توجد معالجات مطابقة للفلتر</div>'; histSetLive('لا توجد نتائج'); return;
   }
   body.innerHTML = (st.banner ? `<div class="empty-state" style="color:#92400E;background:#FEF3C7;border-radius:8px;padding:10px;margin-bottom:10px" role="alert">${st.banner}</div>` : '') +
-    '<div id="depLogList">' + st.rows.map(histCardHtml).join('') + '</div><div id="depLogFooter"></div>';
+    '<div id="depLogList">' + st.rows.slice().sort((a, b) => archiveLineOrder(a, b, 'treatment_date')).map(histCardHtml).join('') + '</div><div id="depLogFooter"></div>';
   histRenderFooter();
 }
 
@@ -250,12 +250,6 @@ function histRenderFooter() {
   else h += '<div style="text-align:center;font-size:0.78rem;color:#718096;margin-bottom:6px">— نهاية النتائج —</div>';
   f.innerHTML = h;
   histSetLive(`المعروض ${st.rows.length} معالجة` + (st.more ? '، يوجد المزيد' : ''));
-}
-
-function histAppendRows(newRows) {
-  const list = document.getElementById('depLogList');
-  if (!list) { histRender(); return; }
-  list.insertAdjacentHTML('beforeend', newRows.map(histCardHtml).join(''));
 }
 
 function histNetErr(e) { return !!(e && (e.name === 'TypeError' || /Failed to fetch|NetworkError|network/i.test(String(e.message || '')))) || (typeof navigator !== 'undefined' && navigator.onLine === false); }
@@ -272,19 +266,18 @@ async function histLoad(st, first) {
     if (navigator.onLine === false && !lcOffOK('treatments')) { const e = new Error('offline'); e.offline = true; throw e; }   // N25R50: مع النسخة المحلية تُقرأ المعالجات بلا اتصال
     const marksP = first ? histMarksFresh() : null;
     let added = 0;
-    const fresh = [];
     for (let tries = 0; tries < 4 && added < HIST_PAGE && !st.pg.done; tries++) {
       const r = await histPagerNext(st.pg, HIST_PAGE);
       if (!histLive(st) || !histViewVisible()) { st.busy = false; if (first && !st.rows.length) st.status = 'idle'; return; }   // ردّ متأخر: يُهمل
       if (marksP && tries === 0) await marksP;
       if (!histLive(st) || !histViewVisible()) { st.busy = false; if (first && !st.rows.length) st.status = 'idle'; return; }
       const shown = histMarkRows(r.rows).filter(t => !st.ids.has(t.id));
-      shown.forEach(t => { st.ids.add(t.id); st.rows.push(t); fresh.push(t); });
+      shown.forEach(t => { st.ids.add(t.id); st.rows.push(t); });
       added += shown.length; st.more = r.more;
       if (st.rows.length >= HIST_CAP) break;
     }
     st.more = !st.pg.done; st.status = 'ready'; st.busy = false;
-    if (first) histRender(); else { histAppendRows(fresh); histRenderFooter(); }
+    histRender();
   } catch (e) {
     if (!histLive(st)) return;
     st.busy = false;

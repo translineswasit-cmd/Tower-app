@@ -141,7 +141,7 @@ function linesSaveMsg(code) { return LINES_SAVE_MSG[code] || ('تعذّر الح
 // خط الأساس الموثوق: صفوف الخادم + نسخة الجدول (جلسة موثّقة، مدير فقط)
 async function linesFetchBaseline() {
   let out;
-  try { out = await csCall('app_lines_info_read', {}, { keepalive: false, timeout: 60000 }); } catch (e) { return { ok: false, code: 'network' }; }
+  try { out = await csCall('app_lines_info_read', {}, { keepalive: false, timeout: 60000, __lc: 1 }); } catch (e) { return { ok: false, code: 'network' }; }
   if (!out) return { ok: false, code: 'baseline_failed' };
   if (out.stale) return { ok: false, code: 'session_changed' };
   if (out.net) return { ok: false, code: 'network' };
@@ -330,7 +330,7 @@ async function deleteLineImpl(idx) {
       const bl = await linesFetchBaseline();
       if (bl.ok) linesPublishBaseline(bl.rows, op.sess); else { linesInfoCache = (linesInfoCache || []).filter(l => !(l && l.idx === target.idx && l.name === target.name)); }
       try { lineCfgPersist(); } catch (e) {}   // N25-R14: حذف خط مؤكَّد من الخادم
-      try { refreshInspectionLineSelect(); } catch (e) {}
+      try { await refreshLineConfiguration(); refreshInspectionLineSelect(); } catch (e) {}
       try { renderLinesInfo(); } catch (e) {}
       showToast('🗑️ حُذف الخط «' + target.name + '» (أُرشف ' + (r.archived_towers || 0) + ' برج — السجلات محفوظة)');
       return { ok: true };

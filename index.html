@@ -2231,7 +2231,7 @@ async function dataApiFetch(q, method, options) {
   let name, args, mutating = false, wantRows = false;
   if (method === 'GET') {
     // N25R50: النسخة المحلية أولاً (إن نُزّل هذا الجدول لهذا الحساب)؛ لا انتظار للخادم. null = لا يمكن الإجابة محلياً ⇒ المسار الحالي كما هو
-    if (window.LCopy) { try { const lr = await window.LCopy.read(q); if (lr) return lr; } catch (e) {} }
+    if (window.LCopy && !options.fresh) { try { const lr = await window.LCopy.read(q); if (lr) return lr; } catch (e) {} }
     name = 'app_data_read';
     args = { p_table: q.table, p_select: q.select, p_filters: q.filters, p_order: q.order, p_limit: q.limit, p_offset: q.offset };
   } else {
@@ -2301,12 +2301,12 @@ async function sbFetch(path, options = {}) {
 // يجلب كل صفوف استعلام عبر عدة صفحات — بدون هذا، أي جدول يتجاوز الحد الافتراضي لصفوف الاستجابة
 // الواحدة بـSupabase/PostgREST (عادة 1000 صف) كان يُقتطع بصمت تام (بدون أي خطأ أو تحذير)، فتختفي
 // بيانات قديمة من كل الميزات المعتمدة على الكاش الكامل (تقارير، مغادرات، حالة خطوط، أرشيف حراري...)
-async function fetchAllPages(baseQuery) {
+async function fetchAllPages(baseQuery, options) {
   const PAGE = 1000;
   let offset = 0, all = [];
   const sep = baseQuery.includes('?') ? '&' : '?';
   while (true) {
-    const res = await sbFetch(`${baseQuery}${sep}limit=${PAGE}&offset=${offset}`);
+    const res = await sbFetch(`${baseQuery}${sep}limit=${PAGE}&offset=${offset}`, options);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const chunk = await res.json();
     if (!Array.isArray(chunk)) throw new Error('استجابة غير متوقعة');
@@ -2615,8 +2615,10 @@ async function lpkGet(line) {
     if (gen !== _csAuthGen || !currentUser || String(currentUser.id) !== uid) return null;   // الحساب/الجلسة تغيّرت أثناء القراءة
     const p = r.value;
     if (p.fmt !== LPK_FMT || p.complete !== true || !p.counts || Object.keys(p.envs || {}).length !== p.counts.total || !Array.isArray(p.cfg && p.cfg.towers) || p.cfg.towers.length !== p.counts.total || String(p.uid) !== uid || p.line !== line || !p.envs || typeof p.envs !== 'object' || !p.cfg || !Array.isArray(p.cfg.towers)) return null;
-    const known = typeof csKnownRev === 'function' ? csKnownRev(line) : null;
-    return Object.assign({}, p, { stale: known != null && known > (Number(p.rev) || 0) });
+    const known = csKnownRev(line);
+    const changed = (_lineCfgMeta.cachedTowers || _lineCfgMeta.towers) &&
+      _towerListSig(getLineTowers(line)) !== _towerListSig(p.cfg.towers);
+    return Object.assign({}, p, { stale: !!changed || (known != null && known > (Number(p.rev) || 0)) });
   } catch (e) { return null; }
 }
 function lpkDelete(line) {                   // يحذف حزمة هذا الحساب لهذا الخط فقط؛ لا يمسّ كاش الـ40 ولا الطابور المعلّق
@@ -2685,7 +2687,7 @@ async function csRpc(name, args, opt) {
       try { if (window.LCopy) { if (_lc) { if (json.ok === true && !(opt && opt.__nosave)) _lc.rpcSave(name, args, json); } else if (json.ok === true) window.LCopy.rpcWrote(name); } } catch (e) {}
       return json;
     }
-    // N25R51towerstate2: تشخيص بلا بيانات: أين فشل الردّ (قراءة الجسم / تحليل JSON / شكل غير متوقع)
+    // N25R51linecatalog1: تشخيص بلا بيانات: أين فشل الردّ (قراءة الجسم / تحليل JSON / شكل غير متوقع)
     const _bytes = _mTxt ? _mTxt.length : 0;
     const _out = { ok: false, code: res.ok ? 'bad_response' : ('http_' + res.status), http: res.status, stage: _stage === 'parse' && json !== null ? 'shape' : _stage, bytes: _bytes, ms: Date.now() - _t0, why: _mErrN || null };   // حقول تقنية فقط: لا بداية جسم ولا رسائل خادم
     try { if (window.LCopy && window.LCopy.rpcFail) window.LCopy.rpcFail(name, args, _out); } catch (e) {}
@@ -2727,7 +2729,7 @@ function csAuthLost(code) {
 
 // ---- مسح كل بيانات الحالة الحيّة للمستخدم (ذاكرة + تخزين) ----
 let _reportEpoch = 0;   // v335-C6r8: يزيد عند مسح بيانات المستخدم؛ أي ردّ تقرير بدأ قبله يُهمَل
-function csPurgeUserData() {
+function csPurgeUserData(options) {
   _reportEpoch++; try { if (typeof reportPurgeDerived === 'function') reportPurgeDerived(); } catch (e) {}   // v335-C6r8: كاشات التقارير المشتقة
   try { if (typeof towerHistPurge === 'function') towerHistPurge(); } catch (e) {}   // v335-C6r24 (P02): أرشيف البرج يخص الحساب الذي قرأه
   try { if (typeof histPurge === 'function') histPurge(); } catch (e) {}   // v335-C6r21 (P01-B1): مخزن سجل المعالجات وفهرس الأرشيف يخصّان الحساب الذي قرأهما
@@ -2737,7 +2739,7 @@ function csPurgeUserData() {
   try { if (window.PeriodStats && typeof window.PeriodStats.purge === 'function') window.PeriodStats.purge(); } catch (e) {}   // v335-C6r17 (N22): نتائج الإحصائيات تخصّ الحساب الذي قرأها
   try { csDirPurge(); } catch (e) {}   // N25-R5(r2): دليل الأبراج المخزَّن يخص الحساب الذي قرأه
   try { localStorage.removeItem('active_thermal_sessions'); if (typeof thermalResetTransient === 'function') thermalResetTransient(); } catch (e) {}   // N25-R14a: اختيار/إعادة محاولة/جلسات الكشف الحراري المؤقتة تخص الحساب؛ الطوابير الدائمة لا تُمسّ
-  try { lineCfgPurge(); } catch (e) {}   // N25-R14: نسخة الخطوط/الأبراج/الإعدادات المحفوظة تخص الحساب الذي قرأها
+  try { if (!(options && options.keepLineConfig)) lineCfgPurge(); } catch (e) {}   // N25-R14: نسخة الخطوط/الأبراج/الإعدادات المحفوظة تخص الحساب الذي قرأها
   try { _csLineId = {}; localStorage.removeItem(CS_LINEID_KEY); } catch (e) {}   // N25-R14: خريطة (رقم → هوية دائمة) للخطوط تخص الحساب الذي قرأها
   try { allUsers = []; } catch (e) {} try { if (typeof membersPurge === 'function') membersPurge(); } catch (e) {}   // N25-R16: قائمة الأعضاء تخص الحساب الذي قرأها
   _csMem.clear(); _csGeom.clear(); _csInfo.clear(); _csComps.clear(); _csTreated.clear(); _csLineEnv.clear(); _csInflight.clear(); _csSeq.clear(); _csApplied.clear(); _csMatReset();
@@ -3269,6 +3271,10 @@ async function csCall(name, args, opt) {
   // v335-C2: الردّ لحساب/جلسة سابقة (بدّل المستخدم أو خرج ودخل ثانية) لا يُسجّل خروج الحساب الحالي ولا يكتب شيئاً: يُهمَل كلياً
   if (gen !== _csAuthGen || CS_AUTH.token !== tok) return { ok: false, code: 'session_changed', stale: true };
   if (r.ok === false && CS_AUTH_TERMINAL.indexOf(r.code) >= 0) csAuthLost(r.code);
+  if (r.ok === true && window.LCopy &&
+      /^(app_line_delete|app_line_config_save|app_line_config_delete|app_line_edit_apply|app_topology_apply|app_topology_recover|app_lines_info_replace)$/.test(name)) {
+    window.LCopy.lineConfigChanged();
+  }
   return r;
 }
 
@@ -8212,12 +8218,8 @@ async function searchOlderRecords() {
 function populateLineFilter() {
   const sel = document.getElementById('filterLine');
   if (!sel) return;
-  const currentVal = sel.value;
   const uniqueLines = [...new Set(records.map(r => r.line_name).filter(Boolean))];  // N25-R6s: ترتيب الخطوط الموحّد
-  const _ul = sortLineNames(uniqueLines);
-  sel.innerHTML = '<option value="">-- كل الخطوط --</option>' +
-    _ul.map(name => `<option value="${name}">${name}</option>`).join('');
-  if (uniqueLines.includes(currentVal)) sel.value = currentVal;
+  fillLineSelect(sel, { names: uniqueLines, placeholder: '-- كل الخطوط --' });
 }
 
 function clearFilters() {
@@ -8245,12 +8247,7 @@ function filterRecords() {
     return matchesSearch && matchesLine && matchesDateFrom && matchesDateTo;
   });
 
-  // Sort by line name then date for clean archive-style grouping
-  filteredRecords.sort((a, b) => {
-    const lineCompare = (a.line_name||'').localeCompare(b.line_name||'', 'ar');
-    if (lineCompare !== 0) return lineCompare;
-    return (b.inspection_date||'').localeCompare(a.inspection_date||'');
-  });
+  filteredRecords.sort((a, b) => archiveLineOrder(a, b, 'inspection_date'));
 
   currentPage = 1;
   renderTable();
@@ -9403,11 +9400,11 @@ if ('serviceWorker' in navigator) {
 let linesInfoCache = JSON.parse(JSON.stringify(LINES_INFO)); // احتياط أولي لحد ما يوصل تحميل قاعدة البيانات
 
 async function loadLinesInfoFromDB() {
-  const gen = _csAuthGen, uid0 = lineCfgUid();      // N25-R14a: ردّ بدأ تحت حساب لا يُقبل بعد تبديل الجلسة
+  const gen = _csAuthGen, uid0 = lineCfgUid(), seq = lineConfigRefreshSeq;
   try {
-    const rows = await fetchAllPages('lines_info?select=*&order=idx.asc');
-    if (gen !== _csAuthGen || lineCfgUid() !== uid0) return;
-    if (Array.isArray(rows) && rows.length) { linesInfoCache = rows; _lineCfgMeta.info = true; _lineCfgMeta.infoAt = Date.now(); try { lineCfgPersist(); } catch (e3) {} try { refreshInspectionLineSelect(); } catch (e2) {} }
+    const rows = await fetchAllPages('lines_info?select=*&order=idx.asc', _lineCfgMeta.info && navigator.onLine ? { fresh: true } : undefined);
+    if (gen !== _csAuthGen || lineCfgUid() !== uid0 || seq !== lineConfigRefreshSeq) return;
+    if (Array.isArray(rows)) { linesInfoCache = rows; _lineCfgMeta.info = true; _lineCfgMeta.infoAt = Date.now(); try { lineCfgPersist(); } catch (e3) {} try { refreshInspectionLineSelect(); } catch (e2) {} }
   } catch (e) {
     // فشل الاتصال: نبقى على القيم الاحتياطية الموجودة بالذاكرة (لا نكسر التطبيق أوف لاين)
   }
@@ -10168,7 +10165,7 @@ function lineCfgPersist() {      // يحفظ ما بالذاكرة (مقروء �
   try {
     const uid = lineCfgUid(), o = JSON.parse(localStorage.getItem(CS_LINECFG_KEY) || 'null');
     if (!uid || !o || String(o.uid) !== uid) { if (o) localStorage.removeItem(CS_LINECFG_KEY); return; }   // نسخة حساب آخر لا تُقرأ
-    if (Array.isArray(o.info) && o.info.length) { linesInfoCache = o.info; _lineCfgMeta.cachedInfo = o.info; _lineCfgMeta.cached = true; }
+    if (Array.isArray(o.info)) { linesInfoCache = o.info; _lineCfgMeta.cachedInfo = o.info; _lineCfgMeta.cached = true; }
     if (o.towers && typeof o.towers === 'object') { lineTowersCache = o.towers; lineSettingsCache = o.settings && typeof o.settings === 'object' ? o.settings : {}; _lineCfgMeta.cachedTowers = o.towers; _lineCfgMeta.cachedSettings = lineSettingsCache; _lineCfgMeta.cached = true; }
     _lineCfgMeta.infoAt = o.at_info || null; _lineCfgMeta.towersAt = o.at_towers || null; { const ats = [o.at_info, o.at_towers].filter(Boolean); _lineCfgMeta.at = ats.length ? Math.min.apply(null, ats) : null; }
   } catch (e) {}
@@ -10186,15 +10183,41 @@ function lineCfgCacheNote() {
   return '📦 الخطوط وإعداداتها وأبراجها من نسخة محفوظة على الجهاز (آخر تحديث من الخادم: ' + t + ') — لم تُحدَّث بعد من الخادم';
 }
 
+let lineConfigRefreshSeq = 0;
+async function refreshLineConfiguration() {
+  const seq = ++lineConfigRefreshSeq, gen = _csAuthGen, uid = lineCfgUid();
+  try {
+    const [info, towers] = await Promise.all([
+      fetchAllPages('lines_info?select=*&order=idx.asc', { fresh: true }),
+      fetchAllPages('line_towers_custom?select=line_name,towers,circuit_count,chain_mode&order=line_name.asc', { fresh: true })
+    ]);
+    if (!uid || seq !== lineConfigRefreshSeq || gen !== _csAuthGen || uid !== lineCfgUid()) return false;
+    const oldNames = lineCatalogNames();
+    const oldConfig = oldNames.map(n => [n, _towerListSig(getLineTowers(n))]);
+    linesInfoCache = info;
+    lineTowersCache = Object.fromEntries(towers.map(r => [r.line_name, r.towers || []]));
+    lineSettingsCache = Object.fromEntries(towers.map(r => [r.line_name, { circuit_count: r.circuit_count, chain_mode: r.chain_mode }]));
+    _lineCfgMeta.info = _lineCfgMeta.towers = true;
+    _lineCfgMeta.infoAt = _lineCfgMeta.towersAt = Date.now();
+    lineCfgPersist();
+    if (JSON.stringify(oldConfig) !== JSON.stringify(lineCatalogNames().map(n => [n, _towerListSig(getLineTowers(n))]))) {
+      _csCards.clear(); _csCardLines.clear(); _csCardRequests.clear();
+      if (typeof depIndexReset === 'function') depIndexReset();
+    }
+    refreshInspectionLineSelect();
+    return true;
+  } catch (e) { return false; }
+}
+
 async function loadLineTowersCache() {
-  const gen = _csAuthGen, uid0 = lineCfgUid();      // N25-R14a
+  const gen = _csAuthGen, uid0 = lineCfgUid(), seq = lineConfigRefreshSeq;
   try {
     // ملاحظة: sbFetch يرجّع كائن Response لا بيانات جاهزة — بدون res.json() كان الشرط يفشل دائماً
     // بصمت، فتبقى قوائم الأبراج المخصّصة وإعدادات الدوائر غير محمّلة ويرجع التطبيق للقيم الثابتة
-    const res = await sbFetch('line_towers_custom?select=line_name,towers,circuit_count,chain_mode');
+    const res = await sbFetch('line_towers_custom?select=line_name,towers,circuit_count,chain_mode', _lineCfgMeta.towers && navigator.onLine ? { fresh: true } : undefined);
     if (!res.ok) return;
     const rows = await res.json();
-    if (gen !== _csAuthGen || lineCfgUid() !== uid0) return;
+    if (gen !== _csAuthGen || lineCfgUid() !== uid0 || seq !== lineConfigRefreshSeq) return;
     if (Array.isArray(rows)) {
       lineTowersCache = {};
       lineSettingsCache = {};
@@ -10287,6 +10310,13 @@ function lineOrderCmp(a, b, va, vb) {
   if (ga !== gb) return ga - gb;
   return _lineTextCmp(_lineBareName(a), _lineBareName(b)) || _lineTextCmp(String(a), String(b));
 }
+function archiveLineOrder(a, b, dateField) {
+  const day = row => String(row[dateField] || '').slice(0, 10);
+  const voltage = row => [400, 132].includes(Number(row.voltage)) ? Number(row.voltage) : null;
+  return day(b).localeCompare(day(a)) ||
+    lineOrderCmp(a.line_name || '', b.line_name || '', voltage(a), voltage(b)) ||
+    String(b[dateField] || '').localeCompare(String(a[dateField] || ''));
+}
 function sortLineNames(names) {   // نسخة مرتبة؛ لا تغيّر القيم ولا تحذف شيئاً
   const k = (names || []).map(n => ({ n, v: lineVoltageForOrder(n) }));
   k.sort((x, y) => lineOrderCmp(x.n, y.n, x.v, y.v)); return k.map(x => x.n);
@@ -10314,7 +10344,7 @@ function lineCatalogNames(extra) {
 function fillLineSelect(sel, o) {   // يعيد البناء فقط إن تغيّر الفهرس؛ الاختيار يُحفظ بالاسم (هوية الخط) ويُفرَّغ فقط إن لم يعد الخط موجوداً. يرجع {changed, lost}
   if (!sel) return { changed: false, lost: false };
   o = o || {};
-  const names = o.names || lineCatalogNames(o.extra), grouped = !!o.grouped;
+  const names = o.names ? sortLineNames(o.names) : lineCatalogNames(o.extra), grouped = o.grouped !== false;
   const sig = (grouped ? 'g' : 'p') + '|' + (o.placeholder || '') + '|' + names.map(n => n + '\u0001' + lineVoltageForOrder(n)).join('\u0002');
   if (sel.dataset.lineSig === sig && sel.options.length > 1) return { changed: false, lost: false };
   const cur = sel.value;
@@ -10323,7 +10353,7 @@ function fillLineSelect(sel, o) {   // يعيد البناء فقط إن تغي�
   if (grouped) {
     const g = [[400, '400 ك.ف'], [132, '132 ك.ف'], [0, 'جهد غير محدد']].map(x => { const e = document.createElement('optgroup'); e.label = x[1]; e._v = x[0]; return e; });
     names.forEach(name => { const op = document.createElement('option'); op.value = name; op.textContent = name; const v = lineVoltageForOrder(name); (v === 400 ? g[0] : (v === 132 ? g[1] : g[2])).appendChild(op); });
-    g.forEach((e, i) => { if (i < 2 || e.children.length) sel.appendChild(e); });
+    g.forEach(e => { if (e.children.length) sel.appendChild(e); });
   } else names.forEach(name => { const op = document.createElement('option'); op.value = name; op.textContent = name; sel.appendChild(op); });
   sel.dataset.lineSig = sig;
   const keep = !!cur && names.indexOf(cur) >= 0;

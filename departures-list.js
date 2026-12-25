@@ -144,7 +144,7 @@ function renderDepLinesList(preliminary) {
   const live = csLiveEnabled();
   // الحالة الحيّة: كل خطوط التطبيق تظهر؛ الخط غير المقروء بعد يُعرض «لم يُقرأ» لا «سليم»
   const allRead = live && !!fullRecordsCacheLoadedAt && fullRecordsCache.length > 0;   // an explicit all-lines read has completed (and no later write invalidated it)
-  const uniqueLines = sortLineNames((live && !allRead) ? lineCatalogNames() : [...new Set(fullRecordsCache.map(r => r.line_name).filter(Boolean))]);   // N25-R6s3
+  const uniqueLines = live ? lineCatalogNames() : sortLineNames([...new Set(fullRecordsCache.map(r => r.line_name).filter(Boolean))]);   // N25-R6s3
 
   if (!uniqueLines.length) { body.innerHTML = '<div class="empty-state">لا توجد بيانات</div>'; return; }
   const isLoaded = (ln) => !live || allRead || !!loadedLineCacheAt[ln];

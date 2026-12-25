@@ -228,12 +228,12 @@ async function renderEmergencyLog() {
   const lineFilter = document.getElementById('emgFilterLine').value;
 
   try {
-    let url = 'emergency_departures?select=*&order=created_at.desc';
-    const res = await sbFetch(url);
-    let data = await res.json();
+    let data = await fetchAllPages('emergency_departures?select=*&order=created_at.desc');
     if (!emgReqOk(rq)) return;
 
     // فلترة
+    fillLineSelect(document.getElementById('emgFilterLine'), { names: [...new Set(data.map(r => r.line_name).filter(Boolean))], placeholder: '-- كل الخطوط --' });
+    data.sort((a, b) => archiveLineOrder(a, b, 'created_at'));
     if (statusFilter) data = data.filter(r => r.status === statusFilter);
     if (lineFilter) data = data.filter(r => r.line_name === lineFilter);
 
@@ -269,11 +269,7 @@ async function renderEmergencyLog() {
     }).join('');
 
     // تحديث فلتر الخطوط
-    const lineFilterSel = document.getElementById('emgFilterLine');
-    const currentLine = lineFilterSel.value;
-    const uniqueLines = sortLineNames([...new Set(data.map(r => r.line_name).filter(Boolean))]);   // N25-R6s
-    lineFilterSel.innerHTML = '<option value="">-- كل الخطوط --</option>' +
-      uniqueLines.map(n => `<option value="${n}" ${n===currentLine?'selected':''}>${n}</option>`).join('');
+
 
   } catch { if (emgReqOk(rq)) body.innerHTML = '<div class="empty-state">⚠️ تعذر التحميل</div>'; }
 }

@@ -385,9 +385,12 @@
   async function loadLineKeepNote(line) { const note = S.note, last = S.last; await loadLine(line); if (S) { S.note = note; S.last = last; render(); } }
 
   async function refreshAfter(line) {
-    try { csPurgeUserData(); } catch (e) {}                 // حالة/أغلفة الأبراج المخزّنة مفاتيحها (خط+رقم): بعد إعادة الترقيم لا يُبقى أيٌّ منها
-    try { await loadLineTowersCache(); } catch (e) {}
-    try { await csDirLoad(line, 0); } catch (e) {}
+    try { csPurgeUserData({ keepLineConfig: true }); } catch (e) {}                 // حالة/أغلفة الأبراج المخزّنة مفاتيحها (خط+رقم): بعد إعادة الترقيم لا يُبقى أيٌّ منها
+    try { await refreshLineConfiguration(); } catch (e) {}
+    try {
+      const directory = await csCall('app_tower_directory', { p_line_name: line }, { __lc: 1 });
+      if (directory && directory.ok) csDirAccept(line, directory);
+    } catch (e) {}
     try { if (typeof linesFetchBaseline === 'function') { const b = await linesFetchBaseline(); if (b && b.ok) linesPublishBaseline(b.rows, sessGen()); } } catch (e) {}   // N25-R6r: عدد الأبراج في جدول الخطوط يُحدَّث من الخادم بعد الحفظ
   }
   function startRecover() {
@@ -761,9 +764,12 @@
 
   // N25-R6w: بعد تأكيد الخادم: المواصفات الجديدة تظهر فوراً في تفاصيل البرج المفتوحة وفي الكشف القادم (كاش الأبراج + حالة البرج + الشبكة/النموذج)
   async function specAfter(line, num) {
-    try { csPurgeUserData(); } catch (e) {}
-    try { await loadLineTowersCache(); } catch (e) {}
-    try { await csDirLoad(line, 0); } catch (e) {}
+    try { csPurgeUserData({ keepLineConfig: true }); } catch (e) {}
+    try { await refreshLineConfiguration(); } catch (e) {}
+    try {
+      const directory = await csCall('app_tower_directory', { p_line_name: line }, { __lc: 1 });
+      if (directory && directory.ok) csDirAccept(line, directory);
+    } catch (e) {}
     try {
       const open = (typeof _towerDetailCtx !== 'undefined' && _towerDetailCtx && _towerDetailCtx.line === line && (num == null || _towerDetailCtx.tower === String(num)));
       if (open && typeof _fetchFullTowerRecord === 'function') { const f = await _fetchFullTowerRecord(line, _towerDetailCtx.tower); if (f && f.ok && f.cs && f.cs.ok && f.cs.source !== 'cache') _applyConfirmedTowerEnv(line, _towerDetailCtx.tower, f.cs.env); renderTowerDetail(line, _towerDetailCtx.tower); }
