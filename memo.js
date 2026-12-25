@@ -338,6 +338,7 @@ function showMemoArchive() {
   document.getElementById('memoHomeView').style.display = 'none';
   document.getElementById('memoNewView').style.display = 'none';
   document.getElementById('memoArchiveView').style.display = 'block';
+  delete document.getElementById('memoArchiveBody').dataset.archiveMonth;
   renderMemoArchive();
 }
 
@@ -416,27 +417,30 @@ async function saveMemo() {
 
 let memoArchiveCache = [];
 
-function renderMemoCards(list) {
+function renderMemoCards(list, searching = false) {
   const body = document.getElementById('memoArchiveBody');
   const banner = memoArchiveStale.stale ? docqStaleBanner(memoArchiveStale.at) : '';
-  if (!list.length) { body.innerHTML = banner + '<div class="empty-state">لا توجد نتائج</div>'; return; }
-  body.innerHTML = banner + list.map(m => {
-    const preview = m.subject || (m.content || '').split('\n').map(l => l.trim()).filter(l => l)[0] || 'بدون عنوان';
-    const num = (m._pending && m.number_mode === 'manual') ? (m.memo_number + ' (مطلوب)') : (m.memo_number || (m._pending === 'create' ? 'يُحدَّد عند المزامنة' : '—'));
-    const badge = docqBadge(m);
-    const canDel = !(m._pending === 'create' || docqIsLocal(m.id));
-    return `
-    <div class="dep-card" style="cursor:pointer" onclick="openMemoFromArchive('${m.id}')">
-      <div class="dep-card-header">
-        <div class="dep-card-title">📝 ${String(preview).replace(/</g, '&lt;')}</div>
-        <div class="dep-card-meta">🔢 العدد: ${String(num).replace(/</g, '&lt;')} | 📅 ${m.memo_date} | 👤 ${String(m.created_by || '—').replace(/</g, '&lt;')}</div>
-        ${badge ? '<div style="font-size:12px;margin-top:4px">' + badge + '</div>' : ''}
-      </div>
-      <div style="margin-top:8px">
-        <button class="btn-sm btn-del" onclick="event.stopPropagation();deleteMemoFromArchive('${m.id}')">🗑️ حذف</button>
-      </div>
-    </div>`;
-  }).join('');
+  renderMonthlyArchive(body, list, {
+    dateField: 'memo_date', banner, searching,
+    empty: searching ? 'لا توجد نتائج' : 'لا توجد مذكرات محفوظة بعد',
+    card: m => {
+      const preview = m.subject || (m.content || '').split('\n').map(l => l.trim()).filter(l => l)[0] || 'بدون عنوان';
+      const num = (m._pending && m.number_mode === 'manual') ? (m.memo_number + ' (مطلوب)') : (m.memo_number || (m._pending === 'create' ? 'يُحدَّد عند المزامنة' : '—'));
+      const badge = docqBadge(m);
+      const canDel = !(m._pending === 'create' || docqIsLocal(m.id));
+      return `
+      <div class="dep-card" style="cursor:pointer" onclick="openMemoFromArchive('${m.id}')">
+        <div class="dep-card-header">
+          <div class="dep-card-title">📝 ${String(preview).replace(/</g, '&lt;')}</div>
+          <div class="dep-card-meta">🔢 العدد: ${String(num).replace(/</g, '&lt;')} | 📅 ${m.memo_date} | 👤 ${String(m.created_by || '—').replace(/</g, '&lt;')}</div>
+          ${badge ? '<div style="font-size:12px;margin-top:4px">' + badge + '</div>' : ''}
+        </div>
+        <div style="margin-top:8px">
+          <button class="btn-sm btn-del" onclick="event.stopPropagation();deleteMemoFromArchive('${m.id}')">🗑️ حذف</button>
+        </div>
+      </div>`;
+    }
+  });
 }
 
 function filterMemoArchive(q) {
@@ -446,7 +450,7 @@ function filterMemoArchive(q) {
     const hay = [m.subject||'', m.content||'', m.memo_number||''].join(' ').toLowerCase();
     return terms.every(t => hay.includes(t));
   });
-  renderMemoCards(filtered);
+  renderMemoCards(filtered, true);
 }
 
 async function renderMemoArchive() {
@@ -456,16 +460,12 @@ async function renderMemoArchive() {
   if (searchInput) searchInput.value = '';
   let list, stale = false, at = null;
   try {
-    const res = await sbFetch('memos?select=id,memo_number,memo_date,subject,content,created_by,client_uuid&order=memo_date.desc');
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    list = await res.json();
-    if (!Array.isArray(list)) throw new Error('bad');
+    list = await fetchAllPages('memos?select=id,memo_number,memo_date,subject,content,created_by,client_uuid&order=memo_date.desc,id.desc');
     at = Date.now(); docqCachePut('memo', list, false);
   } catch (e) { const c = docqCacheGet('memo'); list = c.rows; stale = true; at = c.at; }     // بلا اتصال: آخر نسخة محفوظة على الجهاز (قديمة دائماً) + المعلّقة
   memoArchiveStale = { stale, at };
   memoArchiveCache = docqMerge('memo', list);
-  if (!memoArchiveCache.length) { body.innerHTML = (stale ? docqStaleBanner(at) : '') + '<div class="empty-state">لا توجد مذكرات محفوظة بعد</div>'; return; }
-  renderMemoCards(memoArchiveCache);
+  filterMemoArchive(searchInput ? searchInput.value : '');
 }
 
 async function deleteMemoFromArchive(id) {

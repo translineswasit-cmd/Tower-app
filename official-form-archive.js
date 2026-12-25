@@ -22,6 +22,8 @@ let _ofArchive = { rows: [], stale: false, at: null };
 function showThermalOfficialFormArchiveImpl() {
   pushLevel(showThermalOfficialFormHome);
   thermalShowView('thermalOfficialFormArchiveView');
+  delete document.getElementById('officialFormArchiveBody').dataset.archiveMonth;
+  document.getElementById('officialFormArchiveSearch').value = '';
   renderOfficialFormArchive();
 }
 async function renderOfficialFormArchive() {
@@ -43,21 +45,24 @@ function renderOfficialFormArchiveList() {
   list.sort((a, b) => archiveLineOrder(a, b, 'inspection_date'));
   const esc = (v) => String(v == null ? '' : v).replace(/</g, '&lt;');
   const banner = _ofArchive.stale ? docqStaleBanner(_ofArchive.at) : '';
-  if (!list.length) { body.innerHTML = banner + '<div class="empty-state">' + (term ? 'لا نتائج مطابقة' : 'لا توجد استمارات محفوظة بعد') + '</div>'; return; }
-  body.innerHTML = banner + list.map(f => {
-    const n = Array.isArray(f.rows) ? f.rows.length : 0;
-    const badge = docqBadge(f);
-    return `<div class="dep-card" style="cursor:pointer" onclick="openOfficialFormFromArchive('${f.id}')">
-      <div class="dep-card-header">
-        <div class="dep-card-title">📄 ${esc(f.line_name)}</div>
-        <div class="dep-card-meta">📅 ${esc(f.inspection_date)} | 🗼 ${n} برج | 👤 ${esc(f.created_by || '—')}</div>
-      </div>
-      ${badge ? `<div style="margin-top:6px;font-size:0.78rem">${badge}</div>` : ''}
-      <div style="margin-top:8px">
-        <button class="btn-sm btn-del" onclick="event.stopPropagation();deleteOfficialFormFromArchive('${f.id}')">🗑️ حذف</button>
-      </div>
-    </div>`;
-  }).join('');
+  renderMonthlyArchive(body, list, {
+    dateField: 'inspection_date', banner, searching: !!term,
+    empty: term ? 'لا نتائج مطابقة' : 'لا توجد استمارات محفوظة بعد',
+    card: f => {
+      const n = Array.isArray(f.rows) ? f.rows.length : 0;
+      const badge = docqBadge(f);
+      return `<div class="dep-card" style="cursor:pointer" onclick="openOfficialFormFromArchive('${f.id}')">
+        <div class="dep-card-header">
+          <div class="dep-card-title">📄 ${esc(f.line_name)}</div>
+          <div class="dep-card-meta">📅 ${esc(f.inspection_date)} | 🗼 ${n} برج | 👤 ${esc(f.created_by || '—')}</div>
+        </div>
+        ${badge ? `<div style="margin-top:6px;font-size:0.78rem">${badge}</div>` : ''}
+        <div style="margin-top:8px">
+          <button class="btn-sm btn-del" onclick="event.stopPropagation();deleteOfficialFormFromArchive('${f.id}')">🗑️ حذف</button>
+        </div>
+      </div>`;
+    }
+  });
 }
 
 async function deleteOfficialFormFromArchiveImpl(id) {

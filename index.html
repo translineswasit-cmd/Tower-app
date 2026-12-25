@@ -83,6 +83,8 @@ nav button:disabled { opacity: 0.3; cursor: not-allowed; }
 .card:hover { transform: translateY(-4px); box-shadow: 0 8px 28px rgba(0,0,0,0.13); }
 .card .icon { font-size: 2.8rem; }
 .card .label { font-weight: 700; color: #2E4057; font-size: 0.95rem; }
+.archive-months { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:8px; margin-bottom:18px; }
+.archive-months button { min-height:44px; padding:10px; font:inherit; font-weight:700; }
 .card .sublabel { color: #A0AEC0; font-size: 0.75rem; }
 .page-title { font-size: 1.3rem; color: #1a2e4a; font-weight: 700; margin-bottom: 20px; }
 
@@ -2687,7 +2689,7 @@ async function csRpc(name, args, opt) {
       try { if (window.LCopy) { if (_lc) { if (json.ok === true && !(opt && opt.__nosave)) _lc.rpcSave(name, args, json); } else if (json.ok === true) window.LCopy.rpcWrote(name); } } catch (e) {}
       return json;
     }
-    // N25R51linecatalog1: تشخيص بلا بيانات: أين فشل الردّ (قراءة الجسم / تحليل JSON / شكل غير متوقع)
+    // N25R52monthlyarchive1: تشخيص بلا بيانات: أين فشل الردّ (قراءة الجسم / تحليل JSON / شكل غير متوقع)
     const _bytes = _mTxt ? _mTxt.length : 0;
     const _out = { ok: false, code: res.ok ? 'bad_response' : ('http_' + res.status), http: res.status, stage: _stage === 'parse' && json !== null ? 'shape' : _stage, bytes: _bytes, ms: Date.now() - _t0, why: _mErrN || null };   // حقول تقنية فقط: لا بداية جسم ولا رسائل خادم
     try { if (window.LCopy && window.LCopy.rpcFail) window.LCopy.rpcFail(name, args, _out); } catch (e) {}
@@ -10310,6 +10312,80 @@ function lineOrderCmp(a, b, va, vb) {
   if (ga !== gb) return ga - gb;
   return _lineTextCmp(_lineBareName(a), _lineBareName(b)) || _lineTextCmp(String(a), String(b));
 }
+const archiveMonthNames = [
+  'كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران',
+  'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'
+];
+const archiveArabicNumber = new Intl.NumberFormat('ar-IQ-u-nu-arab', { useGrouping: false });
+
+function renderMonthlyArchive(body, rows, { dateField, card, banner = '', searching = false, empty = 'لا توجد سجلات محفوظة بعد' }) {
+  const sorted = rows.slice().sort((a, b) => String(b[dateField] || '').localeCompare(String(a[dateField] || '')));
+  body.innerHTML = banner;
+  if (!sorted.length) {
+    const message = document.createElement('div');
+    message.className = 'empty-state';
+    message.textContent = empty;
+    body.appendChild(message);
+    return;
+  }
+
+  const appendCards = records => body.insertAdjacentHTML('beforeend', records.map(card).join(''));
+  if (searching) { appendCards(sorted); return; }
+
+  const months = new Map();
+  for (const row of sorted) {
+    const match = /^(\d{4})-(0[1-9]|1[0-2])-\d{2}(?:$|[T ])/.exec(String(row[dateField] || ''));
+    const key = match ? match[1] + '-' + match[2] : 'undated';
+    if (!months.has(key)) months.set(key, []);
+    months.get(key).push(row);
+  }
+  const label = key => key === 'undated' ? 'بلا تاريخ' : archiveMonthNames[Number(key.slice(5)) - 1];
+  const selected = body.dataset.archiveMonth;
+  const render = () => renderMonthlyArchive(body, rows, { dateField, card, banner, empty });
+  if (months.has(selected)) {
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'btn btn-secondary btn-sm';
+    back.textContent = 'رجوع إلى الشهور';
+    back.onclick = () => { delete body.dataset.archiveMonth; render(); };
+    body.appendChild(back);
+    const heading = document.createElement('h2');
+    heading.className = 'page-title';
+    heading.textContent = label(selected) + (selected === 'undated' ? '' : ' ' + archiveArabicNumber.format(Number(selected.slice(0, 4))));
+    body.appendChild(heading);
+    back.focus();
+    appendCards(months.get(selected));
+    return;
+  }
+
+  delete body.dataset.archiveMonth;
+  let section;
+  let previousYear;
+  const keys = [...months.keys()].filter(key => key !== 'undated').sort().reverse();
+  if (months.has('undated')) keys.push('undated');
+  for (const key of keys) {
+    const year = key === 'undated' ? '' : key.slice(0, 4);
+    if (year !== previousYear) {
+      previousYear = year;
+      if (year) {
+        const heading = document.createElement('h2');
+        heading.className = 'page-title';
+        heading.textContent = archiveArabicNumber.format(Number(year));
+        body.appendChild(heading);
+      }
+      section = document.createElement('div');
+      section.className = 'archive-months';
+      body.appendChild(section);
+    }
+    const month = document.createElement('button');
+    month.type = 'button';
+    month.className = 'btn btn-secondary';
+    month.textContent = label(key);
+    month.onclick = () => { body.dataset.archiveMonth = key; render(); };
+    section.appendChild(month);
+  }
+}
+
 function archiveLineOrder(a, b, dateField) {
   const day = row => String(row[dateField] || '').slice(0, 10);
   const voltage = row => [400, 132].includes(Number(row.voltage)) ? Number(row.voltage) : null;

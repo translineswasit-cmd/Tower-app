@@ -34,7 +34,10 @@ async function switchDailyReportTab(tab) {
   // تُخفى دائماً أولاً؛ لا تُظهَر إلا بعد اكتمال تحميل period-summary.js بنجاح أدناه (لا نجعل
   // واجهة تقرير الفترة قابلة للتفاعل قبل اكتمال تحميل الملف الكسول الخاص بها).
   document.getElementById('drPeriodView').style.display = 'none';
-  if (tab === 'archive') renderDailyReportArchive();
+  if (tab === 'archive') {
+    delete document.getElementById('drArchiveBody').dataset.archiveMonth;
+    renderDailyReportArchive();
+  }
   if (tab !== 'period') return;
   try {
     await ensurePeriodSummaryLoaded();
@@ -51,21 +54,23 @@ async function renderDailyReportArchive() {
   const body = document.getElementById('drArchiveBody');
   body.innerHTML = '<div class="empty-state">⏳ جاري التحميل...</div>';
   try {
-    const res = await sbFetch('daily_reports?select=id,report_date,rows,created_by,created_at&order=report_date.desc');
-    const list = await res.json();
-    if (!list.length) { body.innerHTML = '<div class="empty-state">لا توجد تقارير محفوظة بعد</div>'; return; }
-    body.innerHTML = list.map(rep => {
-      const rowCount = Array.isArray(rep.rows) ? rep.rows.length : 0;
-      return `<div class="dep-card" style="cursor:pointer" onclick="openDailyReportFromArchive('${rep.id}')">
-        <div class="dep-card-header">
-          <div class="dep-card-title">📅 ${rep.report_date}</div>
-          <div class="dep-card-meta">📋 ${rowCount} خط | 👤 ${rep.created_by||'—'}</div>
-        </div>
-        <div style="margin-top:8px">
-          <button class="btn-sm btn-del" onclick="event.stopPropagation();deleteDailyReportFromArchive('${rep.id}')">🗑️ حذف</button>
-        </div>
-      </div>`;
-    }).join('');
+    const list = await fetchAllPages('daily_reports?select=id,report_date,rows,created_by,created_at&order=report_date.desc,id.desc');
+    renderMonthlyArchive(body, list, {
+      dateField: 'report_date',
+      empty: 'لا توجد تقارير محفوظة بعد',
+      card: rep => {
+        const rowCount = Array.isArray(rep.rows) ? rep.rows.length : 0;
+        return `<div class="dep-card" style="cursor:pointer" onclick="openDailyReportFromArchive('${rep.id}')">
+          <div class="dep-card-header">
+            <div class="dep-card-title">📅 ${rep.report_date}</div>
+            <div class="dep-card-meta">📋 ${rowCount} خط | 👤 ${rep.created_by||'—'}</div>
+          </div>
+          <div style="margin-top:8px">
+            <button class="btn-sm btn-del" onclick="event.stopPropagation();deleteDailyReportFromArchive('${rep.id}')">🗑️ حذف</button>
+          </div>
+        </div>`;
+      }
+    });
   } catch (e) {
     body.innerHTML = '<div class="empty-state">❌ تعذر تحميل الأرشيف</div>';
   }
