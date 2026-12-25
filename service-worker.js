@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tower-app-v335-C6r115-N25R50localcopy8';
+const CACHE_NAME = 'tower-app-v335-C6r117-N25R51towerstate2';
 // N23: خطوط المذكرة في كاش مستقل غير مرتبط برقم الإصدار (≈1.9MB): لا تُعاد تنزيلها مع كل إصدار، وتُخزَّن عند أول استخدام للمذكرة (دون إبطاء بدء التطبيق).
 const FONT_CACHE = 'tower-memo-fonts-v1';
 

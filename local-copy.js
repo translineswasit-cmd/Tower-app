@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
   var DB_NAME = 'tower_local_copy', DB_V = 2, SEP = '\u0001';
-  var BUILD = 'tower-app-v335-C6r115-N25R50localcopy8', PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, PACK_REFRESH_MS = 7 * 86400e3, RETRY_MS = 30 * 60e3;
+  var BUILD = 'tower-app-v335-C6r117-N25R51towerstate2', PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, PACK_REFRESH_MS = 20 * 3600e3, RETRY_MS = 30 * 60e3;
   var SECTIONS = [
     { id: 'lines', label: 'الخطوط والأبراج (حالة الأبراج)', kind: 'packs' },
     { id: 'visual', label: 'أرشيف الكشوف البصرية وبيانات الخطوط', kind: 'tables', tables: ['inspections', 'latest_inspections', 'line_towers_custom', 'lines_info'] },
@@ -710,7 +710,7 @@
     for (var i = 0; i < names.length; i++) {
       if (S.cancel || uid !== uidNow()) return { ok: false, code: S.cancel ? 'cancel' : 'session', done: done };
       var line = names[i], have = !!(await lpkGet(line)), age = Date.now() - (packsMeta.at[line] || 0);
-      if (mode === 'update' && have && age < PACK_REFRESH_MS) { kept++; continue; }   // لا مغذّي تغييرات للحالة من الخادم: تتجدد الحزمة أسبوعياً
+      if (mode === 'update' && have && age < PACK_REFRESH_MS) { kept++; continue; }   // لا مغذّي تغييرات للحالة من الخادم: تتجدد الحزمة مع الدورة اليومية
       ctx.msg('حالة الأبراج ' + (i + 1) + ' من ' + names.length + ' · ' + line);
       var r = await packOnce(line);
       if (r && r.ok && r.pack && !r.pack.stale) { packsMeta.at[line] = Date.now(); done++; }

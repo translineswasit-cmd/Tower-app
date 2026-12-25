@@ -785,17 +785,19 @@ const LPK_BATCH = 50;
 const LPK_ERR = {
   offline: 'لا يوجد اتصال بالإنترنت', auth: 'الجلسة غير صالحة', busy: 'تنزيل آخر جارٍ', cancelled: 'أُلغي التنزيل', session_changed: 'تغيّر الحساب/الجلسة أثناء التنزيل',
   numbering_unavailable: 'تعذّر قراءة ترقيم الخط', numbering_changed: 'تغيّر ترقيم الخط أثناء التنزيل', incomplete: 'ردّ الخادم ناقص (لم تصل كل الأبراج)', read: 'تعذّرت قراءة حالة الأبراج من الخادم',
-  no_towers: 'لا أبراج معرّفة لهذا الخط', config_mismatch: 'تكوين الخط المحلي لا يطابق أبراج الخادم النشطة', completeness_unproven: 'تعذّر إثبات اكتمال الخط (هويات/دليل الخادم ناقصة)', storage: 'فشل التخزين على الجهاز (مساحة/صلاحية)', verify: 'تعذّر التحقق من الحزمة بعد حفظها', network: 'انقطع الاتصال أثناء التنزيل'
+  no_towers: 'لا أبراج معرّفة لهذا الخط', coverage: 'الخادم لا يؤكد حالة كل الأبراج المطلوبة (توجد أبراج غير مهيأة لها سجلات أو الردّ ناقص التغطية)',  config_mismatch: 'تكوين الخط المحلي لا يطابق أبراج الخادم النشطة', completeness_unproven: 'تعذّر إثبات اكتمال الخط (هويات/دليل الخادم ناقصة)', storage: 'فشل التخزين على الجهاز (مساحة/صلاحية)', verify: 'تعذّر التحقق من الحزمة بعد حفظها', network: 'انقطع الاتصال أثناء التنزيل'
 };
 function _lpkFmt(ts) {
   if (!ts) return '—'; const d = new Date(ts); if (isNaN(d)) return '—';
   const p = n => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
+// topology_rev «صريح»: رقم صحيح غير سالب فقط (الغائب وnull والنص وNaN وغير الصحيح = غير صالح → null)
+function _lpkRevStrict(v) { return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null; }
 function _lpkDirMap(r) {         // رد app_tower_directory -> { rev, byNum, count } (للمقارنة فقط؛ لا يُخزَّن في _csDirs)
   if (!r || r.ok !== true || !Array.isArray(r.towers)) return null;
   const byNum = {}; r.towers.forEach(t => { if (t && t.tower_id && !t.retired && t.number != null) byNum[String(t.number)] = String(t.tower_id); });
-  return { rev: Number(r.topology_rev) || 0, byNum, byId: (function () { const o = {}; r.towers.forEach(t => { if (t && t.tower_id) o[t.tower_id] = { n: t.number == null ? null : String(t.number), r: !!t.retired }; }); return o; })() };
+  return { rev: Number(r.topology_rev) || 0, revExplicit: _lpkRevStrict(r.topology_rev), byNum, byId: (function () { const o = {}; r.towers.forEach(t => { if (t && t.tower_id) o[t.tower_id] = { n: t.number == null ? null : String(t.number), r: !!t.retired }; }); return o; })() };
 }
 function _lpkSameSet(a, b) { const x = new Set(a), y = new Set(b); return x.size === y.size && a.every(k => y.has(k)); }
 function _lpkSameMap(a, b) {
@@ -812,6 +814,14 @@ function _lpkProgText(run) {
   if (p.phase === 'verify') return '⏳ التحقق من ثبات الترقيم قبل الاعتماد…';
   if (p.phase === 'save') return '⏳ حفظ الحزمة على الجهاز…';
   return '⏳ تنزيل أبراج الخط: ' + p.done + ' / ' + p.total;
+}
+// N25-R51: تنزيل حالة الخط «بالرقم» عندما تكون هويات الخادم جزئية. مسموح فقط حين يؤكد الخادم أن نسخة الترقيم صفر في الدليل والهوية معاً،
+// والهويات الموجودة متطابقة بين الدليل والخريطة وكلها ضمن أرقام التكوين. (بغير ذلك يبقى حارس الهوية كما هو.)
+function _lpkNumberModeOk(cfgN, ref) {
+  if (!ref || ref.rev !== 0 || ref.revExplicit !== 0) return false;   // صفر صريح في الدليل والهوية معاً (الغائب/null لا يُقبل)
+  if (!_lpkSameMap(ref.byNum, ref.ident)) return false;
+  const c = new Set(cfgN);
+  return Object.keys(ref.byNum).every(x => c.has(x));
 }
 async function lpkDownload(line) {
   if (_lpkRun) return { ok: false, code: 'busy' };
@@ -830,7 +840,7 @@ async function lpkDownload(line) {
       if (!dm || !i || i.ok !== true || !i.towers || (Number(i.topology_rev) || 0) !== dm.rev) return null;
       const idm = {}; Object.keys(i.towers).forEach(n => { idm[String(n)] = String(i.towers[n]); });
       if (dm.rev > 0 && !_lpkSameMap(dm.byNum, idm)) return null;                      // الدليل وخريطة الهوية يجب أن يتطابقا
-      return { rev: dm.rev, byNum: dm.byNum, byId: dm.byId, ident: idm };
+      return { rev: dm.rev, byNum: dm.byNum, byId: dm.byId, ident: idm, revExplicit: dm.revExplicit !== null && _lpkRevStrict(i.topology_rev) !== null ? dm.revExplicit : null };
     };
     const n1 = await readNum(); let e = bad(); if (e) return fail(e);
     if (!n1) return fail(navigator.onLine ? 'numbering_unavailable' : 'network');
@@ -848,7 +858,8 @@ async function lpkDownload(line) {
       if (miss.length || extra.length) return ['config_mismatch', 'محلي ' + cfgN.length + ' / خادم ' + srv.length + (miss.length ? ' — ناقص محلياً: ' + miss.slice(0, 8).join('، ') : '') + (extra.length ? ' — زائد محلياً: ' + extra.slice(0, 8).join('، ') : '')];
       return null;
     };
-    { const bad1 = proof(nums, n1); if (bad1) return fail(bad1[0], bad1[1]); }
+    let numMode = false;
+    { const bad1 = proof(nums, n1); if (bad1) { if (_lpkNumberModeOk(nums, n1)) numMode = true; else return fail(bad1[0], bad1[1]); } }
     _lpkProg(run, 0, nums.length);
     const staged = {}, towerIds = {};
     for (let i = 0; i < nums.length; i += LPK_BATCH) {
@@ -857,11 +868,21 @@ async function lpkDownload(line) {
       e = bad(); if (e) return fail(e);
       if (!r || r.ok !== true || !r.towers || typeof r.towers !== 'object') return fail(r && r.net ? 'network' : 'read');
       if ((Number(r.topology_rev) || 0) !== n1.rev) return fail('numbering_changed', 'نسخة ترقيم الردّ ' + (Number(r.topology_rev) || 0) + ' ≠ ' + n1.rev);
+      if (numMode && _lpkRevStrict(r.topology_rev) !== 0) return fail('numbering_unavailable', 'نسخة الترقيم في ردّ الحالة غائبة أو غير صالحة');
+      if (numMode) {   // الخادم نفسه يشهد بتغطية كل الأرقام المطلوبة: لا أبراج غير مهيأة، وعدد المهيّأ = الهويات الموجودة ضمن هذه الدفعة
+        const cv = r.coverage, expIni = part.filter(n => n1.byNum[n] != null).length;
+        if (!cv || typeof cv !== 'object' || Number(cv.requested) !== part.length || Number(cv.initialised) !== expIni || Number(cv.uninitialised) !== 0 || cv.complete !== true) return fail('coverage', 'تغطية الخادم: ' + (cv ? 'مطلوب ' + cv.requested + '، مهيّأ ' + cv.initialised + '، غير مهيّأ ' + cv.uninitialised : 'غير موجودة'));
+      }
       for (const n of part) {
         const env = r.towers[n];
         if (!csEnvValid(env, line, n)) return fail('incomplete');
         const tid = r.tower_ids && r.tower_ids[n] != null ? String(r.tower_ids[n]) : null;   // هوية البرج تأتي في ردّ الخط (tower_ids)، لا داخل كل غلاف
         if (n1.rev > 0 && (!tid || String(n1.byNum[n]) !== tid)) return fail('numbering_changed', 'برج ' + n + ': هويته في ردّ الحالة لا تطابق خريطة الخط');
+        if (numMode) {   // الهوية الموجودة تطابق الدليل بالضبط؛ والبرج بلا هوية يجب ألا يحمل هوية ويجب أن يكون no_source صريحاً (لا uninitialized ولا غيره)
+          if (n1.byNum[n] != null ? tid !== String(n1.byNum[n]) : (tid || env.tower_id)) return fail('numbering_changed', 'برج ' + n + ': هويته في ردّ الحالة لا تطابق دليل الخادم');
+          if (env.status === 'uninitialized' || (Array.isArray(env.unresolved_reasons) && env.unresolved_reasons.indexOf('uninitialized') >= 0)) return fail('coverage', 'برج ' + n + ' غير مهيّأ وله سجلات');
+          if (n1.byNum[n] == null && !(env.status === 'no_source' && env.resolution === 'no_source')) return fail('completeness_unproven', 'برج ' + n + ' بلا هوية وحالته ليست no_source');
+        }
         if (tid) towerIds[n] = tid;
         staged[n] = env;
       }
@@ -871,8 +892,12 @@ async function lpkDownload(line) {
     const n2 = await readNum(); e = bad(); if (e) return fail(e);
     if (!n2) return fail(navigator.onLine ? 'numbering_unavailable' : 'network');
     if (n2.rev !== n1.rev || !_lpkSameMap(n1.byNum, n2.byNum) || !_lpkSameMap(n1.ident, n2.ident)) return fail('numbering_changed');
+    if (numMode) {
+      if (!_lpkNumberModeOk(nums, n2) || !_lpkSameMap(towerIds, n2.byNum) || !_lpkSameSet(Object.keys(staged), nums)) return fail('numbering_changed', 'الهويات/الترقيم بعد التنزيل لا تطابق ما قبله');
+    } else {
     { const bad2 = proof(nums, n2); if (bad2) return fail(bad2[0], bad2[1]); }                       // المرجع بعد التنزيل أيضاً يثبت الاكتمال
     if (!_lpkSameSet(Object.keys(staged), Object.keys(n2.byNum))) return fail('completeness_unproven', 'الأبراج المنزّلة ≠ أبراج الخادم النشطة');
+    }
     const noInsp = [], uninit = [];
     for (const n of nums) {
       const env = staged[n];
@@ -886,7 +911,7 @@ async function lpkDownload(line) {
       key: lpkKey(uid, line), fmt: LPK_FMT, uid, line, rev: n1.rev,
       lineIdent: { rev: n1.rev, towers: n1.ident }, dir: { rev: n1.rev, byNum: n1.byNum, byId: n1.byId },
       cfg: { towers: cfgTowers, info, live: !!(typeof _lineCfgMeta === 'object' && _lineCfgMeta.towers), at: (typeof _lineCfgMeta === 'object' && _lineCfgMeta.towersAt) || null },
-      envs: staged, towerIds, noInspection: noInsp, uninitialized: uninit,
+      envs: staged, towerIds, noInspection: noInsp, uninitialized: uninit, mode: numMode ? 'number' : 'identity',
       counts: { total: nums.length, withInspection: nums.length - noInsp.length - uninit.length, noInspection: noInsp.length, uninitialized: uninit.length },
       startedAt: run.startedAt, completedAt: Date.now(), complete: true
     };
@@ -898,7 +923,7 @@ async function lpkDownload(line) {
     if (!back || back.counts.total !== nums.length || Object.keys(back.envs).length !== nums.length) return fail('verify');
     if (_lpkRun === run) _lpkRun = null; delete _lpkFail[line];
     lpkBarRefresh(line);
-    return { ok: true, pack: back };
+    return { ok: true, pack: back, mode: numMode ? 'number' : 'identity' };
   } catch (er) { return fail(navigator.onLine ? 'read' : 'network'); }
 }
 function lpkStartCur() { const l = currentDrilldownLine; if (!l) return; _lpkDelArm[l] = false; lpkDownload(l).then(r => { if (r && r.ok) { try { showToast('✅ اكتملت حزمة الخط للاستخدام دون اتصال', 'success'); } catch (e) {} } else if (r && r.code !== 'busy') { try { showToast('⚠️ ' + (LPK_ERR[r.code] || 'فشل التنزيل') + ' — الحزمة السابقة (إن وُجدت) بقيت كما هي', 'error'); } catch (e) {} } }); lpkBarRefresh(l); }
@@ -926,7 +951,7 @@ async function lpkBarRefresh(line) {
     const f = _lpkFail[line];
     h = '<div style="' + st + '">';
     if (pk) {
-      h += '📦 حزمة دون اتصال — <strong>آخر تنزيل ناجح: ' + _tdEsc(_lpkFmt(pk.completedAt)) + '</strong> — ' + pk.counts.total + ' برج (' + pk.counts.withInspection + ' بكشف، ' + pk.counts.noInspection + ' بلا كشف' + (pk.counts.uninitialized ? '، ' + pk.counts.uninitialized + ' غير مهيّأ' : '') + ')' + (pk.stale ? '<div style="color:#9B2C2C">⚠️ تغيّر ترقيم الخط بعد هذا التنزيل — حدّث الحزمة؛ لا تُعرض أبراجها حتى ذلك الحين</div>' : '');
+      h += '📦 حزمة دون اتصال — <strong>آخر تنزيل ناجح: ' + _tdEsc(_lpkFmt(pk.completedAt)) + '</strong> — ' + pk.counts.total + ' برج (' + pk.counts.withInspection + ' بكشف، ' + pk.counts.noInspection + ' لا يوجد سجل حالة' + (pk.counts.uninitialized ? '، ' + pk.counts.uninitialized + ' غير مهيّأ' : '') + ')' + (pk.mode === 'number' ? '<div style="color:#2C5282">ℹ️ هويات هذا الخط في الخادم لم تكتمل؛ حالة كل برج مؤكَّدة من الخادم بالرقم (نسخة الترقيم 0)</div>' : '') + (pk.stale ? '<div style="color:#9B2C2C">⚠️ تغيّر ترقيم الخط بعد هذا التنزيل — حدّث الحزمة؛ لا تُعرض أبراجها حتى ذلك الحين</div>' : '');
     } else h += '📦 لم تُنزَّل حزمة لهذا الخط على هذا الجهاز';
     if (f) h += '<div style="color:#9B2C2C">⚠️ آخر محاولة فاشلة (' + _tdEsc(_lpkFmt(f.at)) + '): ' + _tdEsc(LPK_ERR[f.code] || f.code) + (f.why ? ' (' + _tdEsc(f.why) + ')' : '') + (pk ? ' — الحزمة السابقة بقيت كما هي' : '') + '</div>';
     h += '<div style="margin-top:4px"><button id="lpkDlBtn" class="btn btn-secondary btn-sm" ' + (off ? 'disabled title="يتطلب اتصالاً"' : '') + ' onclick="lpkStartCur()">' + (pk ? '🔄 تحديث الحزمة' : '⬇️ تنزيل الخط للاستخدام دون اتصال') + '</button>';
@@ -952,13 +977,13 @@ function renderLpkList(line, pk) {
   let html = lpkBarHtml(line) + '<div id="lpkPackList">' + lpkBannerHtml(pk) + '</div>';
   if (pk.stale) { body.innerHTML = lpkBarHtml(line) + '<div class="empty-state" id="lpkPackList">⚠️ هذه الحزمة بترقيم قديم (تغيّر ترقيم الخط بعد تنزيلها) — حدّثها وأنت متصل</div>'; lpkBarRefresh(line); return; }
   if (pk.counts.noInspection || pk.counts.uninitialized) {
-    html += '<div style="font-size:0.76rem;color:#4A5568;margin-bottom:8px">⚪ أبراج بلا كشف معتمد في الحزمة (' + pk.counts.noInspection + '): ' + (pk.noInspection.length ? _tdEsc(pk.noInspection.join('، ')) : '—') + (pk.counts.uninitialized ? '<br>⚠️ أبراج غير مهيّأة (' + pk.counts.uninitialized + '): ' + _tdEsc(pk.uninitialized.join('، ')) : '') + '</div>';
+    html += '<div style="font-size:0.76rem;color:#4A5568;margin-bottom:8px">⚪ أبراج لا يوجد لها سجل حالة في الحزمة (' + pk.counts.noInspection + '): ' + (pk.noInspection.length ? _tdEsc(pk.noInspection.join('، ')) : '—') + (pk.counts.uninitialized ? '<br>⚠️ أبراج غير مهيّأة (' + pk.counts.uninitialized + '): ' + _tdEsc(pk.uninitialized.join('، ')) : '') + '</div>';
   }
   html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px">';
   pk.cfg.towers.forEach(t => {
     const n = String(t.num), env = pk.envs[n];
     let badge, border, sub = '';
-    if (!env || env.status === 'no_source' || env.resolution === 'no_source') { badge = '⚪ لا كشف لهذا البرج'; border = '#BDC3C7'; }
+    if (!env || env.status === 'no_source' || env.resolution === 'no_source') { badge = '⚪ لا يوجد سجل حالة'; border = '#BDC3C7'; }
     else if (env.status === 'uninitialized') { badge = '⚠️ غير مهيّأ'; border = '#E53E3E'; }
     else if (env.basis !== 'operations' || !Array.isArray(env.components) || !env.row) { badge = '⚠️ تفاصيل غير مكتملة'; border = '#ED8936'; }
     else {
