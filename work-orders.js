@@ -286,12 +286,15 @@ function renderWoSearchResults() {
   const wrap = document.getElementById('woSearchResultsWrap');
   const _banner = woSearchStale.stale ? docqStaleBanner(woSearchStale.at) : '';
   if (!woSearchResults.length) { wrap.innerHTML = _banner + '<div class="empty-state">لا توجد نتائج مطابقة</div>'; return; }
-  wrap.innerHTML = _banner + woSearchResults.map(wo => {
-    const allMembers = [
-      ...(Array.isArray(wo.team_members) ? wo.team_members : []),
-      ...(Array.isArray(wo.shared_members) ? wo.shared_members.map(m => `${m.name} (${m.department})`) : [])
-    ];
-    return `<div class="dep-card">
+  if (!window.ArcUI) { ensureArchiveUi().then(() => { if (wrap.isConnected) renderWoSearchResults(); }).catch(() => { wrap.innerHTML = _banner + '<div class="empty-state">❌ تعذر تحميل واجهة الأرشيف — تأكد من الاتصال وحاول مرة ثانية</div>'; }); return; }
+  const woMembers = wo => [
+    ...(Array.isArray(wo.team_members) ? wo.team_members : []),
+    ...(Array.isArray(wo.shared_members) ? wo.shared_members.map(m => `${m.name} (${m.department})`) : [])
+  ];
+  // N25R55 Archive2: تنظيم سنة/شهر/ورقة + معاينة للقراءة فقط؛ أزرار التعديل/الحذف القائمة تبقى بصلاحياتها (لا حذف جديد)
+  ArcUI.render(wrap, woSearchResults, { dateField: 'work_date', banner: _banner, rootLabel: 'أوراق الواجب', empty: 'لا توجد نتائج مطابقة', searching: false,
+    onOpen: (id, wo) => woPreview(wo),
+    card: wo => { const allMembers = woMembers(wo); return `<div>
       <div class="dep-card-header">
         <div class="dep-card-title">📅 ${wo.work_date} — ${wo.line_name||'-'}</div>
         <div class="dep-card-meta">${wo.work_type ? '🔧 '+wo.work_type : ''}</div>
@@ -303,8 +306,14 @@ function renderWoSearchResults() {
         <button class="btn btn-secondary btn-sm" onclick="editWorkOrder('${wo.id}')">✏️ تعديل</button>
         <button class="btn btn-sm" style="background:#e74c3c;color:white;border:none" onclick="deleteWorkOrder('${wo.id}')">🗑️ حذف</button>
       </div>
-    </div>`;
-  }).join('');
+    </div>`; } });
+}
+function woPreview(wo) {
+  if (!wo || !window.ArcUI) return;
+  const e = ArcUI.esc, mem = [...(Array.isArray(wo.team_members) ? wo.team_members : []), ...(Array.isArray(wo.shared_members) ? wo.shared_members.map(m => `${m.name} (${m.department})`) : [])];
+  const pv = ArcUI.openPreview({ title: 'معاينة للقراءة فقط — ' + (wo.work_date || '') + ' — ' + (wo.line_name || ''), onClose: () => { try { ArcUI.invalidate(); } catch (x) {} }, buttons: [] });
+  pv.setBody('<div class="pv-card"><h4>🚗 ' + e(wo.line_name || '-') + '</h4><div class="pv-kv"><span>📅 ' + e(wo.work_date || '—') + '</span><span>🔧 ' + e(wo.work_type || '—') + '</span><span>السائق: ' + e(wo.driver_name || '—') + (wo.driver_car ? ' (' + e(wo.driver_car) + ')' : '') + '</span></div>' +
+    '<div class="pv-txt"><b>الأفراد (' + mem.length + '):</b> ' + e(mem.join('، ') || '—') + '</div></div>');
 }
 
 // يبني صفحة PDF كاملة لورقة واجب واحدة — السائق أعلى يمين، الخط+نوع العمل تحته، التاريخ يسار،

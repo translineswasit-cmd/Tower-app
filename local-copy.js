@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
   var DB_NAME = 'tower_local_copy', DB_V = 2, SEP = '\u0001';
-  var BUILD = 'tower-app-v335-C6r125-N25R54digits3', PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, RETRY_MS = 30 * 60e3;
+  var BUILD = 'tower-app-v335-C6r130-N25R55archive3a2', PAGE = 1000, FEED_PAGE = 500, FEED_OVERLAP = 0, OVERLAP_MS = 0, FULL_VERIFY_MS = 7 * 86400e3, RETRY_MS = 30 * 60e3;
   var SECTIONS = [
     { id: 'lines', label: 'الخطوط والأبراج (حالة الأبراج)', kind: 'packs' },
     { id: 'visual', label: 'أرشيف الكشوف البصرية وبيانات الخطوط', kind: 'tables', tables: ['inspections', 'latest_inspections', 'line_towers_custom', 'lines_info'] },
@@ -258,6 +258,19 @@
       touchTimers[base] = setTimeout(function () { touch(base, method === 'PATCH' ? idOfFilters(q) : null); }, 1500);
     } catch (e) {}
   }
+  /* N25R55: إزالة صفوف مستندات حُذفت نهائياً (بتأكيد الخادم) من النسخة المحلية فوراً؛ ثم مزامنة خفيفة تؤكد الحالة. لا تمسّ جدولاً آخر. */
+  function removeRows(table, ids) {
+    try {
+      var base = TI[table] && TI[table].derived ? TI[table].derived : table;
+      if (!S.uid || S.uid !== uidNow() || !tableMeta(base) || !ids || !ids.length) return Promise.resolve({ ok: false, reason: 'na' });
+      var uid = S.uid; bump(); S.dirty[base] = true;
+      return tx(['rows', 'stg'], 'readwrite', function (t) { ids.forEach(function (id) { t.objectStore('rows').delete(keyRow(uid, base, id)); t.objectStore('stg').delete(keyRow(uid, base, id)); }); return null; }).then(function () {
+        S.mem.delete(uid + SEP + base); S.mem.delete(uid + SEP + 'latest_inspections'); var mm = S.meta['t:' + base]; if (mm) mm.ver = (mm.ver || 0) + 1;
+        clearTimeout(touchTimers[base]); touchTimers[base] = setTimeout(function () { touch(base, null); }, 1500);
+        return { ok: true };
+      }, function () { return { ok: false, reason: 'idb' }; });
+    } catch (e) { return Promise.resolve({ ok: false, reason: 'idb' }); }
+  }
   function touch(t, one) {
     if (S.running) { touchTimers[t] = setTimeout(function () { touch(t, one); }, 4000); return; }
     if (navigator.onLine === false) return;
@@ -477,7 +490,7 @@
 
   // تغذية التغييرات من الخادم (SQL84): إضافة/تعديل/حذف بدقة، بلا مسح للفهرس
   async function feedPass(uid, t, m, ctx, mode) {
-    var info = TI[t], name = 't:' + t, pk = info.pk, changed = 0, removed = 0;
+    var info = TI[t], name = 't:' + t, pk = info.pk, changed = 0, removed = 0, delKeys = [];
     var job = m.job && m.job.kind === 'feed' ? m.job : null, after = job ? job.after : Math.max(0, m.seq - FEED_OVERLAP), head = m.seq;
     if (job) { changed = job.changed || 0; removed = job.removed || 0; } else await stgClear(uid, t);
     var base = Object.assign({}, m, { job: null });
@@ -487,7 +500,7 @@
       if (r.ok !== true) return { fallback: true, code: r.code };
       if (r.reset) { S.mem.delete(uid + SEP + t); return fullPass(uid, t, Object.assign({}, m, { job: null }), ctx); }
       if (r.upserts && r.upserts.length) { var w1 = await stgPut(uid, t, pk, r.upserts); if (!w1.ok) return { ok: false, code: 'storage' }; changed += r.upserts.length; }
-      if (r.deletes && r.deletes.length) { var w2 = await stgDel(uid, t, r.deletes); if (!w2.ok) return { ok: false, code: 'storage' }; removed += r.deletes.length; }
+      if (r.deletes && r.deletes.length) { var w2 = await stgDel(uid, t, r.deletes); if (!w2.ok) return { ok: false, code: 'storage' }; removed += r.deletes.length; try { r.deletes.forEach(function (d) { delKeys.push(String(d && typeof d === 'object' ? (d.id != null ? d.id : d.pk) : d)); }); } catch (e) {} }
       head = r.max_seq != null ? r.max_seq : head;
       if (!r.has_more) break;
       after = r.max_seq;
@@ -505,6 +518,7 @@
     var after2 = await getAllByPrefix('rows', uid + SEP + t + SEP); nm.count = after2 ? after2.length : m.count;   // تقريبي قبل التطبيق؛ يُصحَّح بعده
     if (!(await commitTable(uid, t, false, nm))) return { ok: false, code: 'storage' };
     var fin = await getAllByPrefix('rows', uid + SEP + t + SEP); if (fin) { nm.count = fin.length; await saveMeta(name, nm); }
+    if (delKeys.length) { try { if (typeof window.docqPurgeIds === 'function') window.docqPurgeIds(t, delKeys, []); } catch (e) {} }   // كاش الأرشيف (مذكرات/استمارات) مستقل عن النسخة المحلية: يُنظَّف مما وصل من حذف الخادم
     return { ok: true, rows: nm.count, changed: changed, removed: removed, feed: true };
   }
 
@@ -945,7 +959,7 @@
   }
 
   root.LCopy = {
-    SECTIONS: SECTIONS, lineConfigChanged: lineConfigChanged, read: read, afterWrite: afterWrite, rpcFirst: rpcFirst, rpcSave: rpcSave, rpcFallback: rpcFallback, rpcWrote: rpcWrote,
+    SECTIONS: SECTIONS, lineConfigChanged: lineConfigChanged, read: read, afterWrite: afterWrite, removeRows: removeRows, rpcFirst: rpcFirst, rpcSave: rpcSave, rpcFallback: rpcFallback, rpcWrote: rpcWrote,
     run: run, diagLines: diagLines, rpcFail: rpcFail, diagReport: diagReport, onLogin: onLogin, onLogout: onLogout, purgeAccount: purgeAccount, mountUI: mountUI, maybeAuto: maybeAuto, dropForbidden: dropForbidden,
     onRoleChange: onRoleChange, isRpcRead: function (n) { return !!RPC_READS[n]; },
     canServe: function (t) { try { return !!(S.uid && S.uid === uidNow() && !S.purging && tableMeta(t) && selected(sectionOfTable(t))); } catch (e) { return false; } }, _evalQuery: evalQuery, _baghdadDay: baghdadDay, _state: S, _dueToday: dueToday, _tableMeta: tableMeta

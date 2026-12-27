@@ -238,6 +238,12 @@ function fmtDateTime(dt) {
   } catch(e) { return dt; }
 }
 
+function tgPreview(r) {
+  if (!r || !window.ArcUI) return;
+  const e = ArcUI.esc, d = fmtDateTime;
+  const pv = ArcUI.openPreview({ title: 'معاينة للقراءة فقط — ' + (r.line_name || ''), onClose: () => { try { ArcUI.invalidate(); } catch (x) {} }, buttons: [] });
+  pv.setBody('<div class="pv-card"><h4>📨 ' + e(r.line_name || '—') + '</h4><div class="pv-kv"><span>الحالة: ' + e(r.status || '—') + '</span><span>العمل: ' + e(r.work_type || '—') + '</span><span>⏱️ ' + e(d(r.outage_from)) + ' ← ' + e(d(r.outage_to)) + '</span>' + (r.work_order_no ? '<span>أمر العمل ' + e(r.work_order_no) + ' | ' + e(r.work_order_date || '') + '</span>' : '') + '<span>👤 ' + e(r.created_by || '—') + '</span></div>' + (r.notes ? '<div class="pv-txt">' + e(r.notes) + '</div>' : '') + '</div>');
+}
 async function renderTelegramLog() {
   const rq = { tok: featTok('tg', true), depK: (_featSeq.dep || 0) };
   const body = document.getElementById('telegramLogBody');
@@ -257,14 +263,16 @@ async function renderTelegramLog() {
     if (!data.length) { body.innerHTML = '<div class="empty-state">لا توجد برقيات</div>'; return; }
 
     const canDelete = currentUser.role === 'admin';
-
-    body.innerHTML = data.map(r => {
+    try { await ensureArchiveUi(); } catch (e) { body.innerHTML = '<div class="empty-state">❌ تعذر تحميل واجهة الأرشيف — تأكد من الاتصال وحاول مرة ثانية</div>'; return; }
+    if (!tgReqOk(rq)) return;
+    // N25R55 Archive2: تنظيم سنة/شهر/برقية + معاينة للقراءة فقط؛ أزرار الحالة والحذف القائمة تبقى كما هي بصلاحياتها (لا حذف جديد)
+    ArcUI.render(body, data, { dateField: 'created_at', rootLabel: 'البرقيات', empty: 'لا توجد برقيات', onOpen: (id, r) => tgPreview(r), card: r => {
       const isDone = r.status === 'تنفذت';
       const borderColor = isDone ? '#48BB78' : '#C0392B';
       const statusBadge = isDone
         ? `<span style="background:#C6F6D5;color:#22543D;padding:3px 10px;border-radius:20px;font-size:0.75rem;font-weight:700">✅ تنفذت</span>`
         : `<span style="background:#FED7D7;color:#822727;padding:3px 10px;border-radius:20px;font-size:0.75rem;font-weight:700">❌ لم تنفذ</span>`;
-      return `<div class="dep-card" style="border-right-color:${borderColor};margin-bottom:12px">
+      return `<div style="border-right:4px solid ${borderColor};padding-right:8px">
         <div class="dep-card-header">
           <div class="dep-card-title">📨 ${r.line_name}</div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${statusBadge}</div>
@@ -279,8 +287,7 @@ async function renderTelegramLog() {
           ${isDone ? `<button class="btn-sm btn-primary" onclick="updateTelegramStatus('${r.id}','لم تنفذ')" style="background:#C0392B">↩️ لم تنفذ</button>` : ''}
           ${canDelete ? `<button class="btn-sm btn-del" onclick="deleteTelegram('${r.id}')">🗑️ حذف</button>` : ''}
         </div>
-      </div>`;
-    }).join('');
+      </div>`; } });
 
   } catch { if (tgReqOk(rq)) body.innerHTML = '<div class="empty-state">⚠️ تعذر التحميل</div>'; }
 }

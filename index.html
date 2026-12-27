@@ -5816,6 +5816,8 @@ const DOCQ_KINDS = {
 };
 
 const DOCQ_MSG = { 400: 'بيانات غير صالحة (رفضها الخادم)', 403: 'ما عندك صلاحية لهذا الإجراء (رفضها الخادم)', 404: 'السجل غير موجود بالخادم', 409: 'تعارض مع بيانات الخادم', record_missing: 'السجل المراد تعديله لم يعد موجوداً بالخادم', unconfirmed_update: 'لم يؤكّد الخادم تطبيق القيم (لم يُرجع السجل المعدَّل)',
+  server_update_needed: 'تعديل هذه المذكرة يحتاج تحديث الخادم (SQL87) — محتواها محفوظ على الجهاز وستُرسل تلقائياً بعد التحديث',
+  number_retired: 'هذا الرقم اعتُمد سابقاً ثم حُذفت مذكرته ولا يُعاد استعماله — اختر رقماً آخر أو اتركه تلقائياً (محتوى المذكرة محفوظ على الجهاز)',
   number_taken: 'رقم المذكرة مستخدم لمذكرة أخرى — غيّر الرقم أو اتركه تلقائياً (محتوى المذكرة محفوظ على الجهاز)', invalid_number: 'رقم المذكرة غير صالح (أرقام فقط، بلا أصفار بادئة)',
   invalid_layout: 'تنسيق المذكرة غير صالح عند الخادم (محتوى المذكرة محفوظ على الجهاز)', bad_column: 'الخادم لا يدعم حقلاً مرسلاً بعد (يلزم تطبيق SQL57 على الخادم أولاً) — المذكرة محفوظة على الجهاز' };
 
@@ -5866,6 +5868,33 @@ function docqCachePut(kind, rows, merge) {
     }
     safeSetItem(DOCQ_KINDS[kind].cache, JSON.stringify({ at: Date.now(), rows: all }));
   } catch (e) {}
+}
+
+// N25R55 Archive2: فهرس مختصر (بلا المتن) يحافظ على المتن المخزَّن سابقاً لنفس المعرّف (للمعاينة بلا اتصال) ولا يخزّن متناً جديداً إلا عند فتح السجل
+function docqCachePutLight(kind, rows, heavy) {
+  try {
+    const old = new Map(docqCacheGet(kind).rows.map(r => [String(r.id), r]));
+    const out = rows.map(r => { const o = old.get(String(r.id)); if (!o) return r; const x = Object.assign({}, r); (heavy || []).forEach(k => { if (x[k] === undefined && o[k] !== undefined) x[k] = o[k]; }); return x; });
+    return safeSetItem(DOCQ_KINDS[kind].cache, JSON.stringify({ at: Date.now(), rows: out }));
+  } catch (e) { return false; }
+}
+// تنظيف كاش الأرشيف من مستندات حُذفت بالخادم (بالمعرّف أو client_uuid). لا يمسّ طابور المعلّق. يعيد {ok:false} إن تعذّرت الكتابة والإزالة معاً.
+function docqPurgeIds(table, ids, cus) {
+  const idset = new Set((ids || []).map(String)), cuset = new Set((cus || []).map(String)); let ok = true;
+  Object.keys(DOCQ_KINDS).forEach(k => {
+    const K = DOCQ_KINDS[k]; if (K.table !== table) return;
+    try {
+      const c = docqCacheGet(k);
+      if (!c.rows.length) return;
+      const keep = c.rows.filter(r => !(idset.has(String(r.id)) || (r.client_uuid && cuset.has(String(r.client_uuid)))));
+      if (keep.length === c.rows.length) return;
+      if (!safeSetItem(K.cache, JSON.stringify({ at: c.at, rows: keep }))) { localStorage.removeItem(K.cache); }
+      const chk = docqCacheGet(k).rows;
+      if (chk.some(r => idset.has(String(r.id)) || (r.client_uuid && cuset.has(String(r.client_uuid))))) ok = false;
+    } catch (e) { try { localStorage.removeItem(DOCQ_KINDS[k].cache); } catch (e2) { ok = false; } }
+  });
+  try { for (const key of Array.from(_docqDone.keys())) { const row = _docqDone.get(key); if (row && (idset.has(String(row.id)) || (row.client_uuid && cuset.has(String(row.client_uuid))))) _docqDone.delete(key); } } catch (e) {}
+  return { ok };
 }
 
 function docqCacheTouchRow(kind, row) {
@@ -5940,12 +5969,20 @@ async function docqBodyCode(res, status) { try { const b = await res.json(); ret
 async function docqSendMemo(e) {
   const p = Object.assign({}, e.payload); const mode = p.number_mode || 'keep'; const number = p.memo_number;
   delete p.client_uuid; delete p.number_mode; delete p.memo_number;
-  const out = await csCall('app_memo_save', { p_client_uuid: e.client_uuid || null, p_id: e.ref_id != null ? Number(e.ref_id) : null, p_allow_create: e.action === 'create', p_mode: mode, p_number: mode === 'manual' ? String(number) : null, p_fields: p }, { timeout: 30000 });
+  const args = { p_client_uuid: e.client_uuid || null, p_allow_create: e.action === 'create', p_mode: mode, p_number: mode === 'manual' ? String(number) : null, p_fields: p };
+  // N25R55 Archive3: معرّف المذكرة uuid (ليس bigint): التعديل بالمعرّف يمرّ عبر app_memo_save_u بمعرّف نصي كما هو (لا Number)؛ المذكرات المحلية بلا معرّف تُرسَل بـclient_uuid.
+  const rid = e.ref_id != null && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(e.ref_id)) ? String(e.ref_id).toLowerCase() : null;
+  if (e.ref_id != null && !rid) return { state: 'rejected', code: 'record_missing' };            // معرّف غير صالح (ليس uuid): لا يُحوَّل ولا يُهمَل
+  let out = await csCall('app_memo_save_u', Object.assign({ p_id: rid }, args), { timeout: 30000 });
+  if (out && out.ok === false && out.code === 'http_404') {      // الخادم بلا SQL87 (الدالة الجديدة غير موجودة)
+    if (rid && !args.p_client_uuid) return { state: 'retry', code: 'server_update_needed' };      // تعديل بالمعرّف فقط يحتاج الدالة الجديدة: يبقى بالطابور ولا يضيع
+    out = await csCall('app_memo_save', Object.assign({ p_id: null }, args), { timeout: 30000 });     // التوقيع القديم (client_uuid): نفس السلوك السابق
+  }
   if (out && out.ok === true && out.row) return { state: 'done', row: out.row };
   if (!out || out.stale) return { state: 'retry', code: 'session_changed' };
   if (out.net) return { state: 'retry', code: 'network' };
   if (out.code === 'not_found') return { state: 'rejected', code: 'record_missing' };
-  if (['number_taken', 'invalid_number', 'forbidden', 'bad_request', 'bad_column', 'invalid', 'invalid_layout', 'constraint', 'conflict'].indexOf(out.code) >= 0) return { state: 'rejected', code: out.code };
+  if (['number_taken', 'number_retired', 'invalid_number', 'forbidden', 'bad_request', 'bad_column', 'invalid', 'invalid_layout', 'constraint', 'conflict'].indexOf(out.code) >= 0) return { state: 'rejected', code: out.code };
   return { state: 'retry', code: out.code || 'failed' };
 }
 
@@ -10330,72 +10367,25 @@ const archiveMonthNames = [
 ];
 const archiveArabicNumber = new Intl.NumberFormat('ar-IQ-u-nu-arab', { useGrouping: false });
 
-function renderMonthlyArchive(body, rows, { dateField, card, banner = '', searching = false, empty = 'لا توجد سجلات محفوظة بعد' }) {
-  const sorted = rows.slice().sort((a, b) => String(b[dateField] || '').localeCompare(String(a[dateField] || '')));
-  body.innerHTML = banner;
-  if (!sorted.length) {
-    const message = document.createElement('div');
-    message.className = 'empty-state';
-    message.textContent = empty;
-    body.appendChild(message);
-    return;
-  }
-
-  const appendCards = records => body.insertAdjacentHTML('beforeend', records.map(card).join(''));
-  if (searching) { appendCards(sorted); return; }
-
-  const months = new Map();
-  for (const row of sorted) {
-    const match = /^(\d{4})-(0[1-9]|1[0-2])-\d{2}(?:$|[T ])/.exec(String(row[dateField] || ''));
-    const key = match ? match[1] + '-' + match[2] : 'undated';
-    if (!months.has(key)) months.set(key, []);
-    months.get(key).push(row);
-  }
-  const label = key => key === 'undated' ? 'بلا تاريخ' : archiveMonthNames[Number(key.slice(5)) - 1];
-  const selected = body.dataset.archiveMonth;
-  const render = () => renderMonthlyArchive(body, rows, { dateField, card, banner, empty });
-  if (months.has(selected)) {
-    const back = document.createElement('button');
-    back.type = 'button';
-    back.className = 'btn btn-secondary btn-sm';
-    back.textContent = 'رجوع إلى الشهور';
-    back.onclick = () => { delete body.dataset.archiveMonth; render(); };
-    body.appendChild(back);
-    const heading = document.createElement('h2');
-    heading.className = 'page-title';
-    heading.textContent = label(selected) + (selected === 'undated' ? '' : ' ' + archiveArabicNumber.format(Number(selected.slice(0, 4))));
-    body.appendChild(heading);
-    back.focus();
-    appendCards(months.get(selected));
-    return;
-  }
-
-  delete body.dataset.archiveMonth;
-  let section;
-  let previousYear;
-  const keys = [...months.keys()].filter(key => key !== 'undated').sort().reverse();
-  if (months.has('undated')) keys.push('undated');
-  for (const key of keys) {
-    const year = key === 'undated' ? '' : key.slice(0, 4);
-    if (year !== previousYear) {
-      previousYear = year;
-      if (year) {
-        const heading = document.createElement('h2');
-        heading.className = 'page-title';
-        heading.textContent = archiveArabicNumber.format(Number(year));
-        body.appendChild(heading);
-      }
-      section = document.createElement('div');
-      section.className = 'archive-months';
-      body.appendChild(section);
-    }
-    const month = document.createElement('button');
-    month.type = 'button';
-    month.className = 'btn btn-secondary';
-    month.textContent = label(key);
-    month.onclick = () => { body.dataset.archiveMonth = key; render(); };
-    section.appendChild(month);
-  }
+// N25R55: واجهة الأرشيف الموحّدة (سنوات ← أشهر ← مستندات + تحديد/حذف + معاينة) في archive-ui.js، تُحمَّل كسولاً عند أول عرض.
+// التواقيع والمعاملات: renderMonthlyArchive(body, rows, { kind, dateField, card, onOpen, reload, canDelete, banner, searching, empty, rootLabel })
+let _arcUiP = null;
+function ensureArchiveUi() {
+  if (window.ArcUI) return Promise.resolve();
+  if (_arcUiP) return _arcUiP;
+  _arcUiP = new Promise((resolve, reject) => {
+    const sc = document.createElement('script'); sc.src = './archive-ui.js';
+    sc.onload = () => resolve();
+    sc.onerror = () => { _arcUiP = null; sc.remove(); reject(new Error('archive-ui')); };
+    document.head.appendChild(sc);
+  });
+  return _arcUiP;
+}
+function renderMonthlyArchive(body, rows, opts) {
+  if (window.ArcUI) return ArcUI.render(body, rows, opts);
+  body.innerHTML = (opts && opts.banner || '') + '<div class="empty-state">⏳ جاري التحميل...</div>';
+  ensureArchiveUi().then(() => { if (body.isConnected) ArcUI.render(body, rows, opts); })
+    .catch(() => { body.innerHTML = '<div class="empty-state">❌ تعذر تحميل واجهة الأرشيف — تأكد من الاتصال وحاول مرة ثانية</div>'; });
 }
 
 function archiveLineOrder(a, b, dateField) {

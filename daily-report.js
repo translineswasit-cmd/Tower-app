@@ -16,6 +16,7 @@ function startNewDailyReport() {
 }
 
 function resetDailyReportForm() {
+  _drFromArchive = false; _drStash = null; try { drShowReturnBar(false); } catch (e) {}
   editingDailyReportId = null;
   document.getElementById('dr_date').value = new Date().toISOString().split('T')[0];
   document.getElementById('dailyReportRowsWrap').innerHTML = '';
@@ -24,7 +25,8 @@ function resetDailyReportForm() {
   dailyReportRows = [];
 }
 
-let _drReturnMonth = null;   // N25R52: العودة من تقرير فُتح من الأرشيف إلى نفس الشهر (مرة واحدة)
+let _drReturn = null;   // N25R55: لقطة موضع الأرشيف عند فتح التعديل الصريح (تُستهلك مرة واحدة عند العودة)
+let _drArchSeq = 0;
 async function switchDailyReportTab(tab) {
   const requestId = ++dailyReportTabRequestSeq;
   document.getElementById('drTabNewBtn').classList.toggle('active', tab === 'new');
@@ -37,9 +39,10 @@ async function switchDailyReportTab(tab) {
   document.getElementById('drPeriodView').style.display = 'none';
   if (tab === 'archive') {
     const _b = document.getElementById('drArchiveBody');
-    if (_drReturnMonth) { _b.dataset.archiveMonth = _drReturnMonth; _drReturnMonth = null; } else delete _b.dataset.archiveMonth;
-    renderDailyReportArchive();
-  }
+    const snap = _drReturn; _drReturn = null;                      // N25R55: العودة من التعديل تستعيد السنة/الشهر/موضع التمرير/التركيز (مرة واحدة)
+    if (!snap) { delete _b.dataset.archiveMonth; delete _b.dataset.archiveYear; if (_b._arc) { _b._arc.selecting = false; _b._arc.sel.clear(); _b._arc.scrolls = {}; } }
+    renderDailyReportArchive(snap);
+  } else { try { if (window.ArcUI) ArcUI.invalidate(); } catch (e) {} }
   if (tab !== 'period') return;
   try {
     await ensurePeriodSummaryLoaded();
@@ -52,65 +55,126 @@ async function switchDailyReportTab(tab) {
   document.getElementById('drPeriodView').style.display = '';
 }
 
-async function renderDailyReportArchive() {
-  const body = document.getElementById('drArchiveBody');
+async function renderDailyReportArchive(snap) {
+  const body = document.getElementById('drArchiveBody'), my = ++_drArchSeq, uid = currentUser ? String(currentUser.id) : '';
   body.innerHTML = '<div class="empty-state">⏳ جاري التحميل...</div>';
   try {
-    const list = await fetchAllPages('daily_reports?select=id,report_date,rows,created_by,created_at&order=report_date.desc,id.desc');
+    await ensureArchiveUi();
+    const list = await fetchAllPages('daily_reports?select=id,report_date,created_by,created_at&order=report_date.desc,id.desc')   // فهرس مختصر: التفاصيل تُجلب عند فتح المعاينة فقط;
+    if (my !== _drArchSeq || !currentUser || String(currentUser.id) !== uid) return;      // رجوع/تبديل حساب أثناء الجلب: لا نرسم فوق شاشة أخرى
+    if (snap) ArcUI.restore(body, snap);
     renderMonthlyArchive(body, list, {
-      dateField: 'report_date',
+      kind: 'daily_report', dateField: 'report_date', rootLabel: 'التقارير اليومية',
       empty: 'لا توجد تقارير محفوظة بعد',
+      reload: () => renderDailyReportArchive(),
+      onOpen: (id) => previewDailyReportFromArchive(id),
       card: rep => {
-        const rowCount = Array.isArray(rep.rows) ? rep.rows.length : 0;
-        return `<div class="dep-card" style="cursor:pointer" onclick="openDailyReportFromArchive('${rep.id}')">
-          <div class="dep-card-header">
-            <div class="dep-card-title">📅 ${rep.report_date}</div>
-            <div class="dep-card-meta">📋 ${rowCount} خط | 👤 ${rep.created_by||'—'}</div>
-          </div>
-          <div style="margin-top:8px">
-            <button class="btn-sm btn-del" onclick="event.stopPropagation();deleteDailyReportFromArchive('${rep.id}')">🗑️ حذف</button>
-          </div>
-        </div>`;
+        return `<div class="dep-card-header">
+            <div class="dep-card-title">📅 ${ArcUI.esc(rep.report_date)}</div>
+            <div class="dep-card-meta">👤 ${ArcUI.esc(rep.created_by || '—')}</div>
+          </div>`;
       }
     });
   } catch (e) {
-    body.innerHTML = '<div class="empty-state">❌ تعذر تحميل الأرشيف</div>';
+    if (my !== _drArchSeq) return;
+    body.innerHTML = '<div class="empty-state">❌ تعذر تحميل الأرشيف — تأكد من الاتصال وحاول مرة ثانية</div>';
   }
 }
 
-async function deleteDailyReportFromArchive(id) {
-  if (!confirm('🗑️ تأكيد حذف هذا التقرير اليومي من الأرشيف؟ هذا الإجراء لا يمكن التراجع عنه نهائيًا.')) return;
-  try {
-    const res = await sbFetch(`daily_reports?id=eq.${id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('فشل الحذف');
-    showToast('✅ تم حذف التقرير');
-    renderDailyReportArchive();
-  } catch (e) {
-    showToast('❌ تعذر حذف التقرير، تحقق من الاتصال', 'error');
-  }
+// ---- N25R55: معاينة للقراءة فقط للنسخة المحفوظة (لا تلمس حالة المحرر ولا dailyReportRows ولا تكتب بالخادم) ----
+const drCanEdit = () => !!currentUser && (currentUser.role === 'admin' || currentUser.role === 'supervisor');   // نفس صلاحية الخادم (upd_roles)
+const DR_FLAGS = [['visual', 'كشف بصري'], ['thermal', 'كشف حراري'], ['sched_no_outage', 'صيانة مبرمجة بدون إطفاء'], ['sched_outage', 'صيانة مبرمجة بإطفاء'], ['emergency_outage', 'صيانة طارئة بإطفاء'], ['fire_removal', 'إزالة مسببات حرائق']];
+function drPreviewHtml(rep) {
+  const e = ArcUI.esc, rows = Array.isArray(rep.rows) ? rep.rows : [];
+  if (!rows.length) return '<div class="pv-msg">لا توجد خطوط بهذا التقرير</div>';
+  return rows.map(r => `<div class="pv-card"><h4>📡 ${e(r.line_name)}</h4>
+    <div class="pv-kv"><span>الجهد: ${e(r.voltage || '—')} ك.ف</span><span>الطول: ${e(r.length || '—')} كم</span><span>السعة: ${e(r.capacity || '—')} MVA</span><span>أبراج الشد: ${e(r.tension_towers || '—')}</span></div>
+    <div>${DR_FLAGS.map(([k, l]) => `<span class="pv-pill ${r[k] ? '' : 'off'}">${r[k] ? '●' : '○'} ${l}</span>`).join('')}</div>
+    <div class="pv-kv" style="margin-top:6px"><span>طول المسار بصرياً: ${e(r.visual_length || '—')}</span><span>أبراج شد كُشفت حرارياً: ${e(r.thermal_towers || '—')}</span><span>حمل الخط MW: ${e(r.thermal_load || '—')}</span></div>
+    ${r.work_details ? `<div class="pv-txt"><b>تفاصيل العمل:</b> ${e(r.work_details)}</div>` : ''}${r.notes ? `<div class="pv-txt"><b>الملاحظات:</b> ${e(r.notes)}</div>` : ''}</div>`).join('');
 }
-
-async function openDailyReportFromArchive(id) {
-  try { const _b = document.getElementById('drArchiveBody'); _drReturnMonth = (_b && _b.dataset.archiveMonth) || null; } catch (e) {}
+async function previewDailyReportFromArchive(id) {
+  const ok = ArcUI.guard(), body = document.getElementById('drArchiveBody');
+  const snap = ArcUI.snapshot(body); let rep = null;
+  const pv = ArcUI.openPreview({
+    title: '⏳ جاري تحميل التقرير…', onClose: () => { try { ArcUI.invalidate(); } catch (e) {} },
+    buttons: [
+      { id: 'xl', label: '📥 تنزيل Excel', disabled: true, fn: () => exportDailyReportSnapshot(rep, 'download') },
+      { id: 'sh', label: '📤 مشاركة', disabled: true, fn: () => exportDailyReportSnapshot(rep, 'share') },
+      { id: 'edit', label: '✏️ تعديل التقرير', cls: 'pv-edit', disabled: true, fn: () => editDailyReportFromPreview(rep, snap) }
+    ]
+  });
   try {
-    const res = await sbFetch(`daily_reports?id=eq.${id}&select=id,report_date,rows`);
+    const res = await sbFetch(`daily_reports?id=eq.${encodeURIComponent(id)}&select=id,report_date,rows`);
+    if (!res.ok) throw new Error('http');
     const list = await res.json();
-    if (!list.length) { showToast('❌ التقرير غير موجود', 'error'); return; }
-    const rep = list[0];
-    editingDailyReportId = rep.id;
-    document.getElementById('dr_date').value = rep.report_date;
-    dailyReportRows = Array.isArray(rep.rows) ? rep.rows : [];
-    renderDailyReportRows();
-    populateAddLineSelect();
-    document.getElementById('dailyReportActions').style.display = 'flex';
-    document.getElementById('dailyReportSaveBar').style.display = 'flex';
-    const shareBtn = document.getElementById('dr_share_btn');
-    if (shareBtn) shareBtn.style.display = (navigator.canShare && navigator.share) ? '' : 'none';
-    switchDailyReportTab('new');
-    showToast('📂 تم تحميل التقرير، تكدر تعدّله وتحفظه');
+    if (!ok()) return;                       // أُغلقت المعاينة/بدّل المستخدم حسابه أثناء الجلب
+    if (!list.length) { pv.setTitle('❌ التقرير غير موجود (ربما حُذف)'); pv.setBody('<div class="pv-msg">❌ التقرير غير موجود (ربما حُذف) — حدّث الأرشيف</div>'); return; }
+    rep = list[0];
+    pv.setTitle('معاينة للقراءة فقط — ' + rep.report_date + ' — ' + (Array.isArray(rep.rows) ? rep.rows.length : 0) + ' خط');
+    pv.setBody(drPreviewHtml(rep));
+    pv.btn('xl').disabled = false; pv.btn('sh').disabled = !(navigator.canShare && navigator.share);
+    const eb = pv.btn('edit'); if (drCanEdit()) eb.disabled = false; else { eb.title = 'تعديل التقارير للمدير والمشرف فقط'; eb.style.opacity = '.55'; eb.setAttribute('aria-disabled', 'true'); }
   } catch (e) {
-    showToast('❌ تعذر فتح التقرير', 'error');
+    if (!ok()) return;
+    pv.setTitle('⚠️ تعذّر عرض التقرير');
+    pv.setBody('<div class="pv-msg">❌ تعذّر تحميل التقرير (تحقق من الاتصال — لا نسخة محلية له)</div>');
   }
+}
+// تنزيل/مشاركة النسخة المحفوظة نفسها (بدون المرور بحالة المحرر)
+async function exportDailyReportSnapshot(rep, mode) {
+  if (!rep || !Array.isArray(rep.rows) || !rep.rows.length) { showToast('⚠️ لا توجد خطوط للتصدير', 'error'); return; }
+  try {
+    const { blob, filename } = await buildDailyReportExcelFile(rep.report_date, rep.rows);
+    if (mode === 'share') {
+      const file = new File([blob], filename, { type: blob.type });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: filename });
+      else showToast('⚠️ المشاركة المباشرة غير مدعومة بهذا المتصفح، استخدم "تنزيل Excel"', 'error');
+      return;
+    }
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = filename; document.body.appendChild(a); a.click(); document.body.removeChild(a); setTimeout(() => URL.revokeObjectURL(url), 30000);   // لا نُبطل الرابط قبل أن يبدأ التنزيل
+    showToast('📥 تم تنزيل الملف، تكدر ترفعه بالواتساب من ملفات الجهاز');
+  } catch (err) { if (!(err && err.name === 'AbortError')) showToast('❌ تعذّر تجهيز الملف', 'error'); }
+}
+// التعديل بطلب صريح فقط: يحفظ مسودة المحرر الحالية (غير المرتبطة) ويعيدها عند العودة للأرشيف
+let _drStash = null;
+function editDailyReportFromPreview(rep, snap) {
+  if (!rep || !drCanEdit()) return;
+  try { syncDailyReportRowsFromDOM(); } catch (e) {}
+  _drStash = { rows: JSON.parse(JSON.stringify(dailyReportRows)), date: document.getElementById('dr_date').value, id: editingDailyReportId, shown: document.getElementById('dailyReportActions').style.display };
+  _drReturn = snap; _drFromArchive = true;
+  window.arcUiClosePv();
+  editingDailyReportId = rep.id;
+  document.getElementById('dr_date').value = rep.report_date;
+  dailyReportRows = JSON.parse(JSON.stringify(Array.isArray(rep.rows) ? rep.rows : []));
+  renderDailyReportRows();
+  populateAddLineSelect();
+  document.getElementById('dailyReportActions').style.display = 'flex';
+  document.getElementById('dailyReportSaveBar').style.display = 'flex';
+  const shareBtn = document.getElementById('dr_share_btn');
+  if (shareBtn) shareBtn.style.display = (navigator.canShare && navigator.share) ? '' : 'none';
+  drShowReturnBar(true);
+  switchDailyReportTab('new');
+  showToast('✏️ وضع التعديل — لن يتغير الأرشيف إلا عند الحفظ');
+}
+let _drFromArchive = false;
+function drShowReturnBar(on) {
+  let b = document.getElementById('drReturnBar');
+  if (!on) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'drReturnBar'; b.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#FEFCBF;border:1px solid #ECC94B;border-radius:8px;padding:8px;margin-bottom:10px'; const v = document.getElementById('drNewView'); v.insertBefore(b, v.firstChild); }
+  b.innerHTML = '<span style="flex:1;font-size:.85rem">✏️ تعديل تقرير من الأرشيف</span><button type="button" class="btn-sm btn-secondary" style="min-height:40px" onclick="drReturnToArchive()">↩ العودة للأرشيف (إلغاء/تم)</button>';
+}
+// العودة للأرشيف: نفس السنة/الشهر/التمرير/التركيز، وتُعاد مسودة المحرر السابقة كما كانت
+function drReturnToArchive() {
+  _drFromArchive = false; drShowReturnBar(false);
+  if (_drStash) {
+    const st = _drStash; _drStash = null;
+    editingDailyReportId = st.id; document.getElementById('dr_date').value = st.date; dailyReportRows = st.rows;
+    if (dailyReportRows.length) { renderDailyReportRows(); populateAddLineSelect(); document.getElementById('dailyReportActions').style.display = st.shown || 'flex'; document.getElementById('dailyReportSaveBar').style.display = 'flex'; }
+    else resetDailyReportForm();
+  }
+  switchDailyReportTab('archive');
 }
 
 function findLineInfo(lineName) {
@@ -157,6 +221,7 @@ async function generateDailyReport() {
     const proceed = confirm(`⚠️ عندك ${pending} عنصر بجهازك لسا ما وصل السيرفر (بانتظار الرفع).\n\nلو تولّد التقرير الحين، ممكن يطلع ناقص (ما يشمل هذي البيانات لحد ما توصل).\n\nتأكد من اتصال النت وانتظر لين يوصل صفر بالشارة، وبعدها ولّد التقرير.\n\nتبي تكمل التوليد الحين على أي حال؟`);
     if (!proceed) return;
   }
+  _drFromArchive = false; _drStash = null; try { drShowReturnBar(false); } catch (e) {}
   editingDailyReportId = null;
 
   document.getElementById('dailyReportRowsWrap').innerHTML = '<div class="empty-state">⏳ جاري التوليد...</div>';
@@ -480,6 +545,7 @@ async function saveDailyReport() {
       });
       if (!res.ok) throw new Error();
       showToast('✅ تم تحديث التقرير المحفوظ');
+      if (_drFromArchive) drReturnToArchive();      // N25R55: بعد حفظ تعديل فُتح من الأرشيف نعود لنفس الموضع
       return;
     }
 
@@ -509,8 +575,9 @@ async function saveDailyReport() {
   } catch { showToast('❌ تعذر حفظ التقرير', 'error'); }
 }
 
-async function buildDailyReportExcelFile() {
-  const date = document.getElementById('dr_date').value;
+async function buildDailyReportExcelFile(dateOverride, rowsOverride) {
+  const date = dateOverride != null ? dateOverride : document.getElementById('dr_date').value;
+  const reportRows = rowsOverride || dailyReportRows;   // N25R55: النسخة المحفوظة تُصدَّر مباشرة دون المرور بحالة المحرر؛ المخرجات نفسها
   await ensureExcelJSLoaded(); // Lazy load: يضمن اكتمال تحميل ExcelJS قبل الاستخدام
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('الموقف اليومي', { views: [{ rightToLeft: true }] });
@@ -578,7 +645,7 @@ async function buildDailyReportExcelFile() {
   });
 
   // صفوف البيانات
-  dailyReportRows.forEach((r, i) => {
+  reportRows.forEach((r, i) => {
     const rowNum = headRow2 + 1 + i;
     const row = ws.getRow(rowNum);
     row.height = 32;

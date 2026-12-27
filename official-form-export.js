@@ -2,10 +2,21 @@
    طباعة/PDF/Word لاستمارة الكشف الحراري الرسمية. تقرأ officialFormRows من official-form.js (يُحمَّل معها دائماً) وتحمّل jsPDF/docx عند الطلب.
    يُحمَّل ويُنفَّذ مرة واحدة فقط عند أول طلب فعلي؛ لا يعمل شيء منه عند بدء التطبيق ولا عند فتح قائمة الكشف الحراري.
    سكربت كلاسيكي: يشارك الربط العام (let/const/function) مع index.html. */
+// N25R55: تصدير نسخة محفوظة من الأرشيف دون المرور بحقول المحرر: القيم الأربع + الصفوف تُقرأ من لقطة مؤقتة (المخرجات نفسها)، وتُمسح فور الانتهاء
+let _ofSnap = null;
+const ofV = id => _ofSnap ? String(_ofSnap.v[id] == null ? '' : _ofSnap.v[id]) : (document.getElementById(id).value || '');
+const ofRowsNow = () => _ofSnap ? _ofSnap.rows : ((typeof officialFormRows !== 'undefined' && officialFormRows) ? officialFormRows : []);
+async function ofRunSnapshot(f, fn) {
+  if (_ofSnap) { showToast('⏳ عملية تصدير جارية، انتظر قليلاً', 'error'); return; }
+  const rows = JSON.parse(JSON.stringify(Array.isArray(f.rows) ? f.rows : []));
+  while (rows.length < 23) rows.push({ tower_number: '', distance: '', t: '', s: '', r: '', load_mw: '', ambient: '', notes: '', inspected: false });   // نفس تعبئة المحرر (padOfficialFormRowsToMinimum) فتتطابق المخرجات
+  _ofSnap = { v: { tf_h_line: f.line_name || '', tf_h_wire: f.wire_type || '', tf_h_date: f.inspection_date || '', tf_h_time: f.inspection_time || '' }, rows };
+  try { return await fn(); } finally { _ofSnap = null; }
+}
 // يبني نسخة نصية ثابتة (بدون select/input فعلية) لتحويلها لصورة بثقة أكبر
 function buildOfficialFormBodyHTML(stampSrc = STAMP_IMG_SRC) {
-  const v = id => document.getElementById(id).value || '';
-  const rowsHTML = officialFormRows.map(row => `
+  const v = ofV;
+  const rowsHTML = ofRowsNow().map(row => `
     <tr>
       <td style="border:1px solid #000;padding:6px;text-align:center">${row.tower_number??''}</td>
       <td style="border:1px solid #000;padding:6px;text-align:center">${row.distance??''}</td>
@@ -107,7 +118,7 @@ function printOfficialFormImpl() {
 }
 // تصدير PDF مباشر برسم النص بـ Canvas 2D — بدون أي نص زائد يضيفه نظام iOS تلقائياً عند الطباعة المباشرة
 function buildOfficialFormPagePNG(widthCss, rowsForPage, pageNum, totalPages) {
-  const v = id => (document.getElementById(id).value || '');
+  const v = ofV;
   const sidePad = 26, scale = 5;
   const mctx = document.createElement('canvas').getContext('2d');
   function wrapText(ctx, text, maxWidth) {
@@ -263,7 +274,7 @@ function buildOfficialFormPagePNG(widthCss, rowsForPage, pageNum, totalPages) {
 // يبني صفحة واحدة أو أكثر (23 برج كحد أقصى بكل صفحة) — يرجع مصفوفة صور PNG
 function buildOfficialFormCanvasPNG(widthCss) {
   const ROWS_PER_PAGE = 23;
-  const rows = (typeof officialFormRows !== 'undefined' && officialFormRows) ? officialFormRows : [];
+  const rows = ofRowsNow();
   const chunks = [];
   for (let i = 0; i < rows.length; i += ROWS_PER_PAGE) chunks.push(rows.slice(i, i + ROWS_PER_PAGE));
   if (!chunks.length) chunks.push([]);
@@ -287,7 +298,7 @@ async function exportOfficialFormPDFImpl() {
       doc.addImage(png.dataUrl, 'JPEG', (pageW - w) / 2, 20, w, h);
     });
     const blob = doc.output('blob');
-    const filename = 'استمارة_كشف_حراري_' + (document.getElementById('tf_h_date').value || '') + '.pdf';
+    const filename = 'استمارة_كشف_حراري_' + ofV('tf_h_date') + '.pdf';
     await shareOrDownloadFile(blob, filename, 'application/pdf');
     showToast('✅ تم تجهيز ملف PDF (بدون أي نص زائد)');
   } catch (e) {
@@ -313,7 +324,7 @@ function ofLoadDocx() {
 async function buildOfficialFormDocxBlob(lib) {
   const docx = lib || await ofLoadDocx();
   const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, AlignmentType, BorderStyle, WidthType, ImageRun, HorizontalPositionRelativeFrom, VerticalPositionRelativeFrom, TextWrappingType, convertInchesToTwip } = docx;
-  const v = id => document.getElementById(id).value || '';
+  const v = ofV;
   const rtlRun = (text, opts) => new TextRun({ text, rightToLeft: true, ...opts });
   const rtlP = (children, opts) => new Paragraph({ bidirectional: true, children, ...opts });
   const lineBorder = { style: BorderStyle.SINGLE, size: 4, color: '000000' };
@@ -362,8 +373,8 @@ async function buildOfficialFormDocxBlob(lib) {
 
   const dataHeaders = ['رقم برج الشد', 'مسافة الفحص', 'T', 'S', 'R', 'حمل الخط MW', 'درجة حرارة الجو', 'الملاحظات'];
   const tableRows = [new TableRow({ children: dataHeaders.map(headCell) })];
-  if (officialFormRows.length) {
-    officialFormRows.forEach(row => {
+  if (ofRowsNow().length) {
+    ofRowsNow().forEach(row => {
       tableRows.push(new TableRow({ children: [
         cell(row.tower_number), cell(row.distance), cell(ofCellText(row,'t')), cell(ofCellText(row,'s')), cell(ofCellText(row,'r')), cell(row.load_mw), cell(row.ambient), cell(row.notes)
       ]}));
@@ -392,7 +403,7 @@ async function shareOfficialFormWordImpl() {
   try {
     let lib; try { lib = await ofLoadDocx(); } catch (e) { throw new Error('LIB_MISSING'); } // محمّل محلي معزول
     const blob = await buildOfficialFormDocxBlob(lib);
-    const filename = 'استمارة_الكشف_الحراري_' + (document.getElementById('tf_h_date').value || '') + '.docx';
+    const filename = 'استمارة_الكشف_الحراري_' + ofV('tf_h_date') + '.docx';
     await shareOrDownloadFile(blob, filename, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     showToast('✅ تم تجهيز ملف Word');
   } catch (e) {
@@ -416,7 +427,7 @@ async function shareOfficialFormWordImpl() {
           <style>body{font-family:Arial,sans-serif;direction:rtl}</style></head>
           <body>${buildOfficialFormBodyHTML(stampDataUrl)}</body></html>`;
         const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
-        const filename = 'استمارة_الكشف_الحراري_' + (document.getElementById('tf_h_date').value || '') + '.doc';
+        const filename = 'استمارة_الكشف_الحراري_' + ofV('tf_h_date') + '.doc';
         await shareOrDownloadFile(blob, filename, 'application/msword');
         showToast('⚠️ تم تجهيز نسخة احتياطية (تأكد من الإنترنت لجودة أفضل بالمرة القادمة)');
       } catch (e2) {

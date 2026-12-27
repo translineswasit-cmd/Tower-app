@@ -213,8 +213,11 @@ function renderThermalArchive() {
   if (!filteredThermal.length) { body.innerHTML = unavHtml + '<div class="empty-state">لا توجد قياسات</div>'; return; }
 
   const groups = thermalGroups(filteredThermal);
-  let html = '';
+  let html = '', _ym = null;
+  const _MN = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
   groups.forEach(g => {
+    // N25R55 Archive3: ترتيب تاريخي بصري (سنة — شهر) فقط؛ الفلاتر والحذف والطباعة وهوية البرج كما هي
+    { const m = /^(\d{4})-(\d{2})/.exec(g.date || ''); const ym = m ? m[1] + '-' + m[2] : ''; if (ym !== _ym) { _ym = ym; html += `<div class="thermal-ym" style="font-weight:700;color:#1F3A5F;border-bottom:2px solid #CBD5E0;padding:8px 2px;margin:12px 0 4px">📁 ${m ? m[1] + ' — ' + (_MN[+m[2] - 1] || m[2]) : 'بلا تاريخ'}</div>`; } }
     html += `<div class="thermal-archive-group"><div class="thermal-date-header">📅 ${g.date}</div>`;
     g.lines.forEach(({ line, rows }) => {
       const ambient = rows[0].ambient_temp ?? '—';

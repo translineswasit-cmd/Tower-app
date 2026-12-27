@@ -1461,6 +1461,13 @@ function openHubDates(line) {
   showHubView('hubDatesView');
 }
 
+// N25R55 Archive3: ترتيب تاريخي بصري فقط (سنة/شهر) فوق بطاقات التواريخ؛ لا يغيّر المعرّفات ولا الأحداث ولا الحذف ولا حالة الخط.
+const _HUB_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+function hubYmHeader(date, prev) {
+  const m = /^(\d{4})-(\d{2})/.exec(date || ''); const ym = m ? m[1] + '-' + m[2] : '';
+  if (ym === prev.ym) return ''; prev.ym = ym;
+  return `<div class="hub-ym" style="grid-column:1/-1;font-weight:700;color:#1F3A5F;border-bottom:1px solid #CBD5E0;padding:6px 2px;margin-top:6px">${m ? m[1] + ' — ' + (_HUB_MONTHS[+m[2] - 1] || m[2]) : 'بلا تاريخ'}</div>`;
+}
 function renderHubDates() {
   if (hubDayIndex && hubDayIndex.has(hubSelectedDate)) { renderHubDayLines(); return; }
   let groups;
@@ -1476,12 +1483,12 @@ function renderHubDates() {
   const list = document.getElementById('hubDatesList');
   if (!groups.length) { list.innerHTML = '<div class="empty-state">لا توجد تواريخ</div>'; return; }
   list.innerHTML = `<div class="page-title" style="grid-column:1/-1;font-size:1.05rem">${hubSelectedLine} — اختر التاريخ</div>` +
-    groups.map(g => {
+    (() => { const prev = { ym: null }; return groups.map(g => {
       let count, unit;
       if (hubBrowseType === 'thermal') { count = g.raw.length + g.forms.length; unit = 'قراءة/استمارة'; }
       else { count = g.items.length; unit = hubBrowseType === 'treat' ? 'معالجة' : 'برج'; }
-      return `<div class="card" onclick="openHubDetail('${(g.date||'').replace(/'/g,"\\'")}')"><span class="icon">📅</span><span class="label">${g.date}</span><span class="sublabel">${count} ${unit}</span></div>`;
-    }).join('');
+      return hubYmHeader(g.date, prev) + `<div class="card" onclick="openHubDetail('${(g.date||'').replace(/'/g,"\\'")}')"><span class="icon">📅</span><span class="label">${g.date}</span><span class="sublabel">${count} ${unit}</span></div>`;
+    }).join(''); })();
 }
 
 function openHubDetail(date) {
@@ -1569,7 +1576,7 @@ function hubTreatRenderDates() {
   if (!groups.length) { list.innerHTML = '<div class="empty-state" style="grid-column:1/-1">لا توجد تواريخ</div>'; return; }
   list.innerHTML = `<div class="page-title" style="grid-column:1/-1;font-size:1.05rem">${escapeHtml(hubSelectedLine)} — اختر التاريخ</div>` +
     (H.partial ? `<div class="empty-state" style="grid-column:1/-1;color:#92400E;background:#FEF3C7;border-radius:8px;padding:10px" role="alert">⚠️ عُرضت أحدث ${HUB_TREAT_INDEX_CAP} معالجة لهذا الخط فقط — التواريخ الأقدم غير ظاهرة هنا (استخدم سجل المعالجات بفلتر التاريخ).</div>` : '') +
-    groups.map(([date, count]) => `<div class="card" onclick="openHubDetail('${date.replace(/'/g, "\\'")}')"><span class="icon">📅</span><span class="label">${date}</span><span class="sublabel">${count} معالجة</span></div>`).join('');
+    (() => { const prev = { ym: null }; return groups.map(([date, count]) => hubYmHeader(date, prev) + `<div class="card" onclick="openHubDetail('${date.replace(/'/g, "\\'")}')"><span class="icon">📅</span><span class="label">${date}</span><span class="sublabel">${count} معالجة</span></div>`).join(''); })();
 }
 
 async function hubTreatLoadDay(line, date) {
@@ -1679,7 +1686,7 @@ function renderHubDetail() {
             <div class="dep-card-meta">👤 ${f.created_by||'—'}</div>
           </div>
           <div style="margin-top:8px;display:flex;gap:8px">
-            <button class="btn-sm" style="background:#EBF0F5;color:#2E4057;border:1px solid #CBD5E0;border-radius:6px;padding:4px 10px;font-size:0.78rem;cursor:pointer" onclick="openOfficialFormFromArchive('${f.id}')">✏️ فتح/تعديل</button>
+            <button class="btn-sm" style="background:#EBF0F5;color:#2E4057;border:1px solid #CBD5E0;border-radius:6px;padding:4px 10px;font-size:0.78rem;cursor:pointer" onclick="openOfficialFormFromArchive('${f.id}')">👁️ معاينة</button>
             ${(currentUser.role==='admin')?`<button class="btn-sm btn-del" onclick="hubDeleteOfficialForm('${f.id}')">🗑️ حذف</button>`:''}
           </div>
         </div>`).join('');

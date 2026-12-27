@@ -19,85 +19,130 @@
 
 let _ofArchive = { rows: [], stale: false, at: null };
 
-let _ofReturn = null;   // N25R52: عند الرجوع من محرر سجل فُتح من الأرشيف نعود لنفس الشهر/البحث (مرة واحدة)
+let _ofReturn = null;   // N25R55: لقطة موضع الأرشيف (سنة/شهر/تمرير/تركيز) + نص البحث عند فتح المحرر بطلب صريح؛ تُستهلك مرة واحدة عند العودة
+let _ofArchSeq = 0;
 function showThermalOfficialFormArchiveImpl() {
   pushLevel(showThermalOfficialFormHome);
   thermalShowView('thermalOfficialFormArchiveView');
   const _b = document.getElementById('officialFormArchiveBody'), _q = document.getElementById('officialFormArchiveSearch');
-  if (_ofReturn) { if (_ofReturn.m) _b.dataset.archiveMonth = _ofReturn.m; else delete _b.dataset.archiveMonth; _q.value = _ofReturn.q || ''; _ofReturn = null; }
-  else { delete _b.dataset.archiveMonth; _q.value = ''; }
-  renderOfficialFormArchive();
+  const ret = _ofReturn; _ofReturn = null;
+  if (ret) { _q.value = ret.q || ''; renderOfficialFormArchive(ret.snap); }
+  else { delete _b.dataset.archiveMonth; delete _b.dataset.archiveYear; if (_b._arc) { _b._arc.selecting = false; _b._arc.sel.clear(); _b._arc.scrolls = {}; } _q.value = ''; renderOfficialFormArchive(); }
 }
-async function renderOfficialFormArchive() {
-  const body = document.getElementById('officialFormArchiveBody');
+async function renderOfficialFormArchive(snap) {
+  const body = document.getElementById('officialFormArchiveBody'), my = ++_ofArchSeq, uid = currentUser ? String(currentUser.id) : '';
   body.innerHTML = '<div class="empty-state">⏳ جاري التحميل...</div>';
-  let rows, stale = false, at = null;
+  let rows, stale = false, at = null, fresh = false;
+  try { await ensureArchiveUi(); } catch (e) { body.innerHTML = '<div class="empty-state">❌ تعذر تحميل واجهة الأرشيف — تأكد من الاتصال وحاول مرة ثانية</div>'; return; }
   try {
-    rows = await fetchAllPages('thermal_official_forms?select=*&order=inspection_date.desc,id.desc');
-    at = Date.now(); docqCachePut('thermal_form', rows, false);
+    rows = await fetchAllPages('thermal_official_forms?select=id,line_name,wire_type,inspection_date,inspection_time,created_by,client_uuid&order=inspection_date.desc,id.desc');   // فهرس مختصر بلا الجدول (rows): يُجلب عند فتح المعاينة
+    at = Date.now(); fresh = true;
   } catch (e) { const c = docqCacheGet('thermal_form'); rows = c.rows; stale = true; at = c.at; }
+  if (my !== _ofArchSeq || !currentUser || String(currentUser.id) !== uid) return;      // رجوع/تبديل حساب أثناء الجلب: لا كاش ولا عرض
+  if (fresh) docqCachePutLight('thermal_form', rows, ['rows', 'ambient_temp']);       // يُكتب بعد التحقق من الجلسة فقط
   _ofArchive = { rows, stale, at };
+  if (snap) ArcUI.restore(body, snap);
   renderOfficialFormArchiveList();
 }
 function renderOfficialFormArchiveList() {
   const body = document.getElementById('officialFormArchiveBody');
+  if (!window.ArcUI) { ensureArchiveUi().then(() => renderOfficialFormArchiveList()).catch(() => {}); return; }
   const term = ((document.getElementById('officialFormArchiveSearch') || {}).value || '').trim();
   let list = docqMerge('thermal_form', _ofArchive.rows || []);
   if (term) list = list.filter(f => [f.line_name, f.inspection_date, f.created_by].some(v => String(v || '').includes(term)));
   list.sort((a, b) => archiveLineOrder(a, b, 'inspection_date'));
-  const esc = (v) => String(v == null ? '' : v).replace(/</g, '&lt;');
+  const esc = ArcUI.esc;
   const banner = _ofArchive.stale ? docqStaleBanner(_ofArchive.at) : '';
   renderMonthlyArchive(body, list, {
-    dateField: 'inspection_date', banner, searching: !!term,
+    kind: 'official_form', dateField: 'inspection_date', banner, searching: !!term, rootLabel: 'الاستمارات الرسمية',
     empty: term ? 'لا نتائج مطابقة' : 'لا توجد استمارات محفوظة بعد',
+    canDelete: f => !(f._pending === 'create' || docqIsLocal(f.id)),       // غير المؤكَّد بالخادم لا يُحذف من هنا (يُلغى من صفحة «المعلّقة»)
+    reload: () => renderOfficialFormArchive(),
+    onOpen: (id) => openOfficialFormFromArchive(id),
     card: f => {
-      const n = Array.isArray(f.rows) ? f.rows.length : 0;
+      const n = Array.isArray(f.rows) ? f.rows.length : null;
       const badge = docqBadge(f);
-      return `<div class="dep-card" style="cursor:pointer" onclick="openOfficialFormFromArchive('${f.id}')">
-        <div class="dep-card-header">
+      return `<div class="dep-card-header">
           <div class="dep-card-title">📄 ${esc(f.line_name)}</div>
-          <div class="dep-card-meta">📅 ${esc(f.inspection_date)} | 🗼 ${n} برج | 👤 ${esc(f.created_by || '—')}</div>
+          <div class="dep-card-meta">📅 ${esc(f.inspection_date)}${n != null ? ' | 🗼 ' + n + ' برج' : ''} | 👤 ${esc(f.created_by || '—')}</div>
         </div>
-        ${badge ? `<div style="margin-top:6px;font-size:0.78rem">${badge}</div>` : ''}
-        <div style="margin-top:8px">
-          <button class="btn-sm btn-del" onclick="event.stopPropagation();deleteOfficialFormFromArchive('${f.id}')">🗑️ حذف</button>
-        </div>
-      </div>`;
+        ${badge ? `<div style="margin-top:6px;font-size:0.78rem">${badge}</div>` : ''}`;
     }
   });
 }
 
+// N25R55: الحذف النهائي (للمدير، متصلاً) عبر دالة الخادم الذرّية فقط؛ لا DELETE مباشر. يُستعمل من أرشيف الاستمارات ومن مركز السجلات.
 async function deleteOfficialFormFromArchiveImpl(id) {
   if (docqIsLocal(id) || docqEntries('thermal_form').some(e => docqMatch(e, 'thermal_form', id) && e.action === 'create')) { showToast('⚠️ هذه الاستمارة لم تُؤكَّد بالخادم بعد: أكمل مزامنتها أو ألغِها من صفحة «المعلّقة»', 'error'); return; }
-  if (!confirm('🗑️ تأكيد حذف هذه الاستمارة من الأرشيف؟ هذا الإجراء لا يمكن التراجع عنه نهائيًا.')) return;
-  try {
-    const res = await sbFetch(`thermal_official_forms?id=eq.${id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('فشل الحذف');
-    showToast('✅ تم حذف الاستمارة');
-    renderOfficialFormArchive();
-  } catch (e) {
-    showToast('❌ تعذر حذف الاستمارة، تحقق من الاتصال', 'error');
-  }
+  try { await ensureArchiveUi(); } catch (e) { showToast('❌ تعذر تحميل واجهة الحذف', 'error'); return; }
+  const out = await ArcUI.deleteFlow({ kind: 'official_form', scope: { mode: 'ids', ids: [String(id)] }, periodLabel: 'استمارة واحدة' });
+  if (out.ok) { showToast('✅ تم حذف الاستمارة نهائياً'); }
+  if ((out.ok || out.refresh) && document.getElementById('thermalOfficialFormArchiveView') && document.getElementById('thermalOfficialFormArchiveView').style.display === 'block') renderOfficialFormArchive();
+  return out;
 }
 
+// حلّ السجل (الخادم ثم النسخة المحلية) مع أي تعديل/إنشاء معلّق — مشترك بين المعاينة والتعديل
+async function ofResolveRecord(id) {
+  let f = null, source = 'server';
+  const pend = docqEntries('thermal_form').find(e => docqMatch(e, 'thermal_form', id));
+  if (!docqIsLocal(id)) {
+    try { const res = await sbFetch(`thermal_official_forms?id=eq.${id}`); if (res.ok) { const l = await res.json(); if (l.length) { f = l[0]; docqCacheTouchRow('thermal_form', f); if (navigator.onLine === false) source = 'cache'; } } } catch (e) {}   // بلا اتصال: نسخة الجهاز الكاملة (إن وُجدت) تُعرض موسومة قديمة
+  }
+  if (!f) {
+    const cu = docqUuidOf(id);
+    const c = docqCacheGet('thermal_form').rows.find(r => cu ? r.client_uuid === cu : String(r.id) === String(id));
+    if (c && Array.isArray(c.rows)) { f = c; source = 'cache'; }      // الفهرس المختصر بلا جدول لا يُعرض كاستمارة كاملة
+  }
+  if (pend) { f = Object.assign({}, f || {}, pend.payload, { id: (f && f.id != null) ? f.id : (pend.ref_id != null ? pend.ref_id : docqLocalId(pend.client_uuid)) }); source = pend.rejected ? 'rejected' : 'pending'; }
+  return f ? { f, pend, source } : null;
+}
+const ofCanEdit = () => !!currentUser && ['admin', 'supervisor', 'technician'].includes(currentUser.role);   // نفس upd_roles بالخادم
+
+// فتح بطاقة الأرشيف = معاينة للقراءة فقط (لا محرر ولا كتابة)؛ التعديل والتصدير بأزرار مستقلة
 async function openOfficialFormFromArchiveImpl(id, tok) {
+  try { await ensureArchiveUi(); } catch (e) { showToast('❌ تعذر تحميل واجهة المعاينة', 'error'); return; }
+  if (!thNavOk(tok)) return;
+  const ok = ArcUI.guard(), body = document.getElementById('officialFormArchiveBody'), q = document.getElementById('officialFormArchiveSearch');
+  const snap = ArcUI.snapshot(body); let rec = null;
+  const pv = ArcUI.openPreview({
+    title: '⏳ جاري تحميل الاستمارة…', onClose: () => { try { ArcUI.invalidate(); } catch (e) {} },
+    buttons: [
+      { id: 'pr', label: '🖨️ طباعة', disabled: true, fn: () => ofPreviewRun(rec, () => printOfficialFormImpl()) },
+      { id: 'pdf', label: '📄 PDF', disabled: true, fn: () => ofPreviewRun(rec, () => exportOfficialFormPDFImpl()) },
+      { id: 'wd', label: '📝 Word', disabled: true, fn: () => ofPreviewRun(rec, () => shareOfficialFormWordImpl()) },
+      { id: 'edit', label: '✏️ تعديل الاستمارة', cls: 'pv-edit', disabled: true, fn: () => ofEditFromPreview(rec, snap, q && q.value) }
+    ]
+  });
   try {
-    let f = null, source = 'server';
-    const pend = docqEntries('thermal_form').find(e => docqMatch(e, 'thermal_form', id));
-    if (!docqIsLocal(id) && navigator.onLine !== false) {
-      try { const res = await sbFetch(`thermal_official_forms?id=eq.${id}`); if (res.ok) { const l = await res.json(); if (l.length) { f = l[0]; docqCacheTouchRow('thermal_form', f); } } } catch (e) {}
-    }
-    if (!f) {
-      const cu = docqUuidOf(id);
-      const c = docqCacheGet('thermal_form').rows.find(r => cu ? r.client_uuid === cu : String(r.id) === String(id));
-      if (c) { f = c; source = 'cache'; }
-    }
-    if (pend) { f = Object.assign({}, f || {}, pend.payload, { id: (f && f.id != null) ? f.id : (pend.ref_id != null ? pend.ref_id : docqLocalId(pend.client_uuid)) }); source = pend.rejected ? 'rejected' : 'pending'; }
-    if (!f) { showToast('❌ غير موجود (ولا نسخة محلية له)', 'error'); return; }
-    await thermalEnsure(['officialForm']);          // المحرر يُحمَّل هنا فقط (فتح سجل)، لا عند فتح الأرشيف
-    if (!thNavOk(tok)) return;                      // غادر المستخدم الشاشة أثناء الجلب/التحميل: لا نفتح المحرر
-    try { const _b = document.getElementById('officialFormArchiveBody'), _q = document.getElementById('officialFormArchiveSearch'); _ofReturn = { m: (_b && _b.dataset.archiveMonth) || '', q: (_q && _q.value) || '' }; } catch (e) {}
-    openOfficialFormRecordInEditor(f, pend, source);
-  } catch (e) { showToast('❌ تعذر الفتح', 'error'); }
+    const r = await ofResolveRecord(id);
+    if (!ok() || !thNavOk(tok)) return;                       // أُغلقت المعاينة/غادر المستخدم/بدّل الحساب أثناء الجلب
+    if (!r) { pv.setTitle('❌ غير موجودة'); pv.setBody('<div class="pv-msg">❌ تعذّر تحميل الاستمارة: إما حُذفت أو لا اتصال ولا نسخة محلية كاملة لها (لم تُفتح سابقاً على هذا الجهاز) — حدّث الأرشيف عند الاتصال</div>'); return; }
+    rec = r; const f = r.f, e = ArcUI.esc;
+    const rows = Array.isArray(f.rows) ? f.rows : [];
+    const cell = (v) => e(v == null ? '' : v), ct = (x, k) => (x == null || x[k] == null || x[k] === '') ? '' : String(x[k]);   // نفس مبدأ ofCellText: العرض درجة وحدها
+    const note = r.source === 'cache' ? '⚠️ نسخة محلية قديمة (لم تُقرأ من الخادم الآن)' : r.source === 'pending' ? '📱 تتضمن تعديلاً معلّقاً على الجهاز' : r.source === 'rejected' ? '⛔ رفضها الخادم — بصفحة المعلّقة' : '';
+    pv.setTitle('معاينة للقراءة فقط — ' + (f.line_name || '') + ' — ' + (f.inspection_date || ''));
+    pv.setBody('<div class="pv-card"><h4>📄 ' + e(f.line_name) + '</h4><div class="pv-kv"><span>نوع السلك: ' + e(f.wire_type || '—') + '</span><span>التاريخ: ' + e(f.inspection_date || '—') + '</span><span>الوقت: ' + e(f.inspection_time || '—') + '</span><span>👤 ' + e(f.created_by || '—') + '</span></div>' + (note ? '<div style="color:#B7791F;font-weight:700;font-size:.82rem">' + e(note) + '</div>' : '') + '</div>' +
+      '<div style="overflow-x:auto"><table class="pv-t"><thead><tr><th>البرج</th><th>المسافة</th><th>T</th><th>S</th><th>R</th><th>الحمل MW</th><th>الجو</th><th>ملاحظات</th></tr></thead><tbody>' +
+      rows.filter(x => x && (x.tower_number !== '' && x.tower_number != null || x.t || x.s || x.r || x.notes)).map(x => '<tr><td>' + cell(x.tower_number) + '</td><td>' + cell(x.distance) + '</td><td>' + cell(ct(x, 't')) + '</td><td>' + cell(ct(x, 's')) + '</td><td>' + cell(ct(x, 'r')) + '</td><td>' + cell(x.load_mw) + '</td><td>' + cell(x.ambient) + '</td><td>' + cell(x.notes) + '</td></tr>').join('') + '</tbody></table></div>');
+    ['pr', 'pdf', 'wd'].forEach(k => { pv.btn(k).disabled = false; });
+    const eb = pv.btn('edit'); if (ofCanEdit()) eb.disabled = false; else { eb.title = 'غير مسموح لك بتعديل الاستمارات'; eb.style.opacity = '.55'; eb.setAttribute('aria-disabled', 'true'); }
+  } catch (e) {
+    if (!ok()) return; pv.setTitle('⚠️ تعذّر عرض الاستمارة'); pv.setBody('<div class="pv-msg">❌ تعذّر عرض الاستمارة</div>');
+  }
+}
+// الطباعة/PDF/Word للنسخة المحفوظة نفسها: تُحمَّل وحدات المحرر/التصدير عند الضغط فقط، وتُقرأ القيم من لقطة لا من حقول المحرر
+async function ofPreviewRun(rec, fn) {
+  if (!rec) return;
+  try { await thermalEnsure(['officialForm', 'officialExport']); } catch (e) { showToast('❌ تعذر تحميل أدوات التصدير، تأكد من الاتصال', 'error'); return; }
+  await ofRunSnapshot(rec.f, fn);
+}
+// التعديل بطلب صريح: يغلق المعاينة ويفتح المحرر؛ تُحفظ لقطة الموضع للعودة
+async function ofEditFromPreview(rec, snap, q) {
+  if (!rec || !ofCanEdit()) return;
+  try { await thermalEnsure(['officialForm']); } catch (e) { showToast('❌ تعذر تحميل المحرر، تأكد من الاتصال', 'error'); return; }
+  _ofReturn = { snap, q: q || '' };
+  window.arcUiClosePv();
+  openOfficialFormRecordInEditor(rec.f, rec.pend, rec.source);
 }
 (window.__thermalModules = window.__thermalModules || {}).officialArchive = true;

@@ -11,6 +11,7 @@ let memoSuggestedNumber = null;
 let memoArchiveStale = { stale: false, at: null };
 
 // ---- N23: حالة المذكرة (نموذج MemoDoc) ----
+let memoCleanSig = '', _memoStash = null;     // N25R55 Archive2: توقيع الحالة «النظيفة» (آخر حفظ/تحميل) + مسودة محفوظة مؤقتاً عند التعديل الصريح من الأرشيف
 let memoState = null;          // {mode:'legacy'|'v1', from, subject:{r}, body:[], table:{c}|null, after:[], closing:{r}, base:{…}}
 let memoOrig = null;           // نصوص المذكرة القديمة كما جاءت (تُرسل كما هي إن لم تتغيّر → لا تغيير صامت)
 let memoEdMap = {};            // area → Ed (subject/body/after/closing)
@@ -96,6 +97,35 @@ function memoSetState(st, orig) {
   memoState = st; memoOrig = orig || null;
   document.getElementById('memo_from').value = st.from || '';
   memoMountEditors();
+}
+// ---- N25R55 Archive2: حماية المسودة غير المحفوظة عند «تعديل» مذكرة من الأرشيف ----
+const memoVal = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+function memoSig() { try { if (memoState) memoState.from = memoVal('memo_from'); return JSON.stringify([memoState, memoVal('memo_date'), memoVal('memo_to'), memoVal('memo_number')]); } catch (e) { return String(Math.random()); } }
+function memoMarkClean() { memoCleanSig = memoSig(); }
+function memoDraftDirty() {
+  if (!memoState || memoSig() === memoCleanSig) return false;
+  try { const D = memoMD(); return !!(D.parasPlain(memoState.body).trim() || D.runsText(memoState.subject.r).trim()); } catch (e) { return true; }
+}
+function memoStashDraft() {
+  try { memoState.from = memoVal('memo_from'); _memoStash = { st: JSON.parse(JSON.stringify(memoState)), orig: memoOrig, id: editingMemoId, off: memoOfficialNumber, num: memoVal('memo_number'), date: memoVal('memo_date'), to: memoVal('memo_to'), scope: memoScope() }; } catch (e) { _memoStash = null; }
+}
+function memoRestoreStash() {      // يعيد المسودة إلى المحرر (يُستدعى عند فتح «مذكرة جديدة» والعرض ظاهر)
+  const k = _memoStash; _memoStash = null;
+  if (!k || k.scope !== memoScope()) return false;
+  editingMemoId = k.id; memoOfficialNumber = k.off;
+  ensureMemoNumberUI();
+  document.getElementById('memo_number').value = k.num; document.getElementById('memo_date').value = k.date; document.getElementById('memo_to').value = k.to;
+  memoActiveCell = null; memoSelMode = false; memoSel = null;
+  memoSetState(k.st, k.orig); memoSetStatus(''); memoUpdateNumberHint();
+  memoCleanSig = '';          // لم تُحفظ بعد: تبقى «غير نظيفة» فيُسأل عنها مجدداً
+  return true;
+}
+async function memoDraftChoice() {      // 'keep' | 'drop' | null (إلغاء)
+  if (!window.ArcUI) return 'drop';
+  return await ArcUI.dialog((panel, fin) => {
+    panel.innerHTML = '<h3 style="color:#2E4057">📝 مسودة غير محفوظة في المحرر</h3><div class="arc-kv">المحرر يحتوي كتابة لم تُحفظ بعد. فتح مذكرة للتعديل سيستبدل المحرر.</div><div class="arc-act" style="flex-direction:column"><button type="button" data-first id="mdKeep" style="background:#2E4057;color:#fff">احتفظ بالمسودة وعدّل المذكرة</button><button type="button" id="mdDrop" style="background:#FED7D7;color:#C53030">تجاهل المسودة</button><button type="button" id="mdNo">إلغاء</button></div>';
+    panel.querySelector('#mdKeep').onclick = () => fin('keep'); panel.querySelector('#mdDrop').onclick = () => fin('drop'); panel.querySelector('#mdNo').onclick = () => fin(null);
+  });
 }
 
 // ---- الجدول ----
@@ -337,13 +367,14 @@ async function showMemoNew() {
   document.getElementById('memoHomeView').style.display = 'none';
   document.getElementById('memoNewView').style.display = 'block';
   document.getElementById('memoArchiveView').style.display = 'none';
+  if (_memoStash && memoRestoreStash()) { showToast('📝 استُعيدت مسودتك غير المحفوظة'); memoSuggestedNumber = null; memoUpdateNumberHint(); memoSuggestedNumber = await generateNextMemoNumber(); if (!editingMemoId) memoUpdateNumberHint(); return; }
   editingMemoId = null; memoOfficialNumber = null;       // «مذكرة جديدة» تبدأ مذكرة جديدة دائماً (سابقاً: يبقى معرّف التعديل السابق)
   document.getElementById('memo_date').value = new Date().toISOString().split('T')[0];
   ensureMemoNumberUI(); memoSetStatus('');
   document.getElementById('memo_number').value = '';
   document.getElementById('memo_to').value = 'الى / السيـد المـديـر الـمحتـرم...';
   memoActiveCell = null; memoSelMode = false; memoSel = null;
-  memoSetState(memoMD().newState(), null);
+  memoSetState(memoMD().newState(), null); memoMarkClean();
   memoSuggestedNumber = null; memoUpdateNumberHint();
   memoSuggestedNumber = await generateNextMemoNumber();     // اقتراح فقط، يُعرض ولا يُحجز ولا يُملأ بالحقل
   if (!editingMemoId) memoUpdateNumberHint();
@@ -355,9 +386,11 @@ function showMemoArchive() {
   document.getElementById('memoHomeView').style.display = 'none';
   document.getElementById('memoNewView').style.display = 'none';
   document.getElementById('memoArchiveView').style.display = 'block';
-  delete document.getElementById('memoArchiveBody').dataset.archiveMonth;
-  renderMemoArchive();
+  const _mb = document.getElementById('memoArchiveBody'), _ret = _memoReturn; _memoReturn = null;     // N25R55: العودة من التعديل تستعيد السنة/الشهر/البحث/التمرير/التركيز
+  if (!_ret) { const _b = _mb; delete _mb.dataset.archiveMonth; delete _mb.dataset.archiveYear; if (_b._arc) { _b._arc.selecting = false; _b._arc.sel.clear(); _b._arc.scrolls = {}; } }
+  renderMemoArchive(false, _ret);
 }
+let _memoReturn = null, _memoArchSeq = 0;
 
 // اقتراح العدد التالي (أعلى عدد صالح محفوظ + 1) — للعرض فقط وليس حجزاً. null عند أي فشل/أوفلاين (لا رقم وهمي).
 async function generateNextMemoNumber() {
@@ -405,7 +438,7 @@ async function saveMemo() {
   if (payload.layout && JSON.stringify(payload.layout).length > 250000) { showToast('⚠️ المذكرة أطول من الحد المسموح للتنسيق (≈250 ألف حرف مع التنسيق) — اختصرها أو قسّمها', 'error'); return; }
   if (intent.mode === 'manual') payload.memo_number = intent.number;
   // القيم كاملة + الهوية + نيّة العدد تُحفظ على الجهاز أولاً؛ فشل الحفظ = لا إرسال وتبقى الحقول. الهوية الدائمة تُثبَّت فوراً (حفظ ثانٍ يدمج بنفس المذكرة).
-  const sentDigits = memoDigits(document.getElementById('memo_number').value);
+  const sentDigits = memoDigits(document.getElementById('memo_number').value), sigAtSave = memoSig();
   let myRef = null;
   const r = await docqSubmit('memo', editingMemoId, payload, (ref) => { myRef = ref; editingMemoId = ref; });
   if (!r.ok) {
@@ -413,13 +446,16 @@ async function saveMemo() {
     showToast(r.reason === 'other_user' ? '⛔ هذه المذكرة المعلّقة تخص مستخدماً آخر على هذا الجهاز' : '⛔ تعذّر الحفظ على الجهاز — لم يُرسل شيء وبقيت الحقول', 'error');
     return;
   }
+  if (String(editingMemoId) === String(myRef)) memoCleanSig = sigAtSave;      // حُفظت (مؤكَّدة أو معلّقة بالجهاز): لا تُعدّ مسودة
   if (String(editingMemoId) !== String(myRef)) {          // انتقل المستخدم لمذكرة أخرى أثناء الانتظار: لا نلمس شاشته
     showToast(r.state === 'confirmed' ? '✅ تم حفظ المذكرة السابقة (مؤكَّدة بالخادم)' : (r.state === 'rejected' ? '⛔ رفض الخادم المذكرة السابقة — بصفحة المعلّقة للمراجعة' : '📱 حُفظت المذكرة السابقة على الجهاز فقط'), r.state === 'rejected' ? 'error' : undefined);
     return;
   }
   if (r.state === 'confirmed' && r.row) {
+    const _wasClean = memoSig() === sigAtSave;          // لم يعدّل المستخدم شيئاً أثناء الإرسال: تحديث خانة العدد الرسمي ليس مسودة
     memoOfficialNumber = r.row.memo_number == null ? '' : String(r.row.memo_number);
     if (memoDigits(document.getElementById('memo_number').value) === sentDigits) document.getElementById('memo_number').value = memoOfficialNumber;     // لم يغيّره المستخدم أثناء الإرسال
+    if (_wasClean) memoMarkClean();
     memoSetStatus(docqStatusHTML('confirmed') + ' — العدد: <b>' + memoOfficialNumber + '</b>');
     showToast('✅ ' + (intent.mode === 'auto' ? 'تم حفظ المذكرة بالأرشيف — العدد ' + memoOfficialNumber : 'تم حفظ المذكرة بالأرشيف'));
   } else if (r.state === 'rejected') {
@@ -436,69 +472,83 @@ let memoArchiveCache = [];
 
 function renderMemoCards(list, searching = false) {
   const body = document.getElementById('memoArchiveBody');
-  const banner = memoArchiveStale.stale ? docqStaleBanner(memoArchiveStale.at) : '';
+  const banner = (memoArchiveStale.stale ? docqStaleBanner(memoArchiveStale.at) : '') + (searching && _memoBodyHits.offline ? '<div class="arc-note" style="font-size:.8rem;color:#975A16;margin:4px 0">ℹ️ بلا اتصال: البحث بالعنوان والرقم والجهة والتاريخ فقط (البحث في المتن يحتاج اتصالاً)</div>' : '');
   renderMonthlyArchive(body, list, {
-    dateField: 'memo_date', banner, searching,
+    kind: 'memo', dateField: 'memo_date', banner, searching, rootLabel: 'المذكرات',
     empty: searching ? 'لا توجد نتائج' : 'لا توجد مذكرات محفوظة بعد',
+    canDelete: m => !(m._pending === 'create' || docqIsLocal(m.id)),      // غير المؤكَّدة بالخادم لا تُحذف من هنا
+    reload: () => renderMemoArchive(true),
+    onOpen: (id) => openMemoFromArchive(id),
     card: m => {
       const preview = m.subject || (m.content || '').split('\n').map(l => l.trim()).filter(l => l)[0] || 'بدون عنوان';
       const num = (m._pending && m.number_mode === 'manual') ? (m.memo_number + ' (مطلوب)') : (m.memo_number || (m._pending === 'create' ? 'يُحدَّد عند المزامنة' : '—'));
       const badge = docqBadge(m);
-      const canDel = !(m._pending === 'create' || docqIsLocal(m.id));
       return `
-      <div class="dep-card" style="cursor:pointer" onclick="openMemoFromArchive('${m.id}')">
         <div class="dep-card-header">
           <div class="dep-card-title">📝 ${String(preview).replace(/</g, '&lt;')}</div>
-          <div class="dep-card-meta">🔢 العدد: ${String(num).replace(/</g, '&lt;')} | 📅 ${m.memo_date} | 👤 ${String(m.created_by || '—').replace(/</g, '&lt;')}</div>
+          <div class="dep-card-meta">🔢 العدد: ${String(num).replace(/</g, '&lt;')} | 📅 ${String(m.memo_date == null ? '' : m.memo_date).replace(/</g, '&lt;')} | 👤 ${String(m.created_by || '—').replace(/</g, '&lt;')}</div>
           ${badge ? '<div style="font-size:12px;margin-top:4px">' + badge + '</div>' : ''}
-        </div>
-        <div style="margin-top:8px">
-          <button class="btn-sm btn-del" onclick="event.stopPropagation();deleteMemoFromArchive('${m.id}')">🗑️ حذف</button>
-        </div>
-      </div>`;
+        </div>`;
     }
   });
 }
 
+// N25R55 Archive2: الفهرس بلا المتن؛ البحث بالعنوان/الرقم/الجهة/التاريخ محلي فوري، وبالمتن يُسأل الخادم بكلمات البحث فقط (نتيجة معرّفات) عند الاتصال
+let _memoBodies = null, _memoBodiesScope = '', _memoBodyHits = { key: '', map: {}, offline: false }, _memoBodyTimer = null, _memoBodySeq = 0;
+function memoSearchTerms(q) { return (q || '').trim().toLowerCase().split(/\s+/).filter(Boolean).slice(0, 5); }
 function filterMemoArchive(q) {
-  if (!q || !q.trim()) { renderMemoCards(memoArchiveCache); return; }
-  const terms = q.trim().toLowerCase().split(/\s+/);
+  const terms = memoSearchTerms(q);
+  if (!terms.length) { clearTimeout(_memoBodyTimer); _memoBodySeq++; renderMemoCards(memoArchiveCache); return; }
+  const key = terms.join(' ');
+  const hits = _memoBodyHits.key === key ? _memoBodyHits.map : {};
   const filtered = memoArchiveCache.filter(m => {
-    const hay = [m.subject||'', m.content||'', m.memo_number||''].join(' ').toLowerCase();
-    return terms.every(t => hay.includes(t));
+    const hay = [m.subject || '', m.content || '', m.memo_number || '', m.memo_to || '', m.memo_date || ''].join(' ').toLowerCase();
+    return terms.every(t => hay.includes(t) || (hits[t] && hits[t].has(String(m.id))));
   });
   renderMemoCards(filtered, true);
+  if (_memoBodyHits.key !== key) {
+    clearTimeout(_memoBodyTimer); const my = ++_memoBodySeq, sc = memoScope();
+    _memoBodyTimer = setTimeout(async () => {
+      const map = {}; let off = navigator.onLine === false;
+      if (!off) {
+        try {
+          // يُجلب المتن فقط إن وُجدت مذكرة بلا متن محلي كامل (النسخ الكاملة الموجودة تُبحث محلياً دون تنزيل)؛ مرة واحدة، بالذاكرة فقط، ومربوط بنطاق الجلسة
+          let bodies = (_memoBodies && _memoBodiesScope === sc) ? _memoBodies : null;
+          if (!bodies && memoArchiveCache.some(m => m.content === undefined)) {
+            const all = await fetchAllPages('memos?select=id,content&order=id.asc'); const m = new Map();
+            all.forEach(r => m.set(String(r.id), String(r.content || '').toLowerCase()));
+            if (my !== _memoBodySeq || sc !== memoScope()) return;       // تبدّلت الجلسة أثناء الجلب: لا يُحفظ شيء ولا تُعرض نتائج
+            _memoBodies = m; _memoBodiesScope = sc; bodies = m;
+          }
+          if (bodies) for (const t of terms) { const set = new Set(); bodies.forEach((c, id) => { if (c.includes(t)) set.add(id); }); map[t] = set; }
+        } catch (e) { off = true; }
+      }
+      if (my !== _memoBodySeq || sc !== memoScope()) return;
+      _memoBodyHits = { key, map: off ? {} : map, offline: off };
+      filterMemoArchive(q);
+    }, 350);
+  }
 }
 
-async function renderMemoArchive() {
-  const body = document.getElementById('memoArchiveBody');
+async function renderMemoArchive(keepSearch, snap) {
+  const body = document.getElementById('memoArchiveBody'), my = ++_memoArchSeq, sc = memoScope();
   body.innerHTML = '<div class="empty-state">⏳ جاري التحميل...</div>';
   const searchInput = document.getElementById('memoSearchInput');
-  if (searchInput) searchInput.value = '';
+  if (searchInput && !keepSearch && !(snap && snap.extra && snap.extra.q != null)) searchInput.value = '';
+  if (searchInput && snap && snap.extra && snap.extra.q != null) searchInput.value = snap.extra.q;
+  try { await ensureArchiveUi(); } catch (e) { body.innerHTML = '<div class="empty-state">❌ تعذر تحميل واجهة الأرشيف — تأكد من الاتصال وحاول مرة ثانية</div>'; return; }
   let list, stale = false, at = null;
+  let fresh = false;
   try {
-    list = await fetchAllPages('memos?select=id,memo_number,memo_date,subject,content,created_by,client_uuid&order=memo_date.desc,id.desc');
-    at = Date.now(); docqCachePut('memo', list, false);
+    list = await fetchAllPages('memos?select=id,memo_number,memo_date,subject,memo_to,created_by,client_uuid&order=memo_date.desc,id.desc');     // فهرس مختصر بلا المتن: يُجلب عند فتح المعاينة
+    at = Date.now(); fresh = true;
   } catch (e) { const c = docqCacheGet('memo'); list = c.rows; stale = true; at = c.at; }     // بلا اتصال: آخر نسخة محفوظة على الجهاز (قديمة دائماً) + المعلّقة
-  memoArchiveStale = { stale, at };
+  if (my !== _memoArchSeq || !sc || sc !== memoScope()) return;                              // رجوع/تبديل حساب أثناء الجلب: لا كاش ولا عرض لحساب آخر
+  if (fresh) docqCachePutLight('memo', list, ['content', 'table_data', 'attachments', 'sender_title', 'sender_name', 'layout']);     // يُكتب بعد التحقق من الجلسة فقط
+  memoArchiveStale = { stale, at }; if (!stale) { _memoBodies = null; _memoBodyHits = { key: '', map: {}, offline: false }; }      // فهرس جديد: يُعاد جلب المتن عند أول بحث بالمتن
   memoArchiveCache = docqMerge('memo', list);
+  if (snap) ArcUI.restore(body, snap);
   filterMemoArchive(searchInput ? searchInput.value : '');
-}
-
-async function deleteMemoFromArchive(id) {
-  const _m = memoArchiveCache.find(m => String(m.id) === String(id));
-  if (docqIsLocal(id) || (_m && _m._pending === 'create')) { showToast('⚠️ هذه المذكرة لم تُؤكَّد بالخادم بعد: أكمل مزامنتها أو ألغِها من صفحة «المعلّقة»', 'error'); return; }
-  if (!confirm('🗑️ تأكيد حذف هذه المذكرة من الأرشيف؟ هذا الإجراء لا يمكن التراجع عنه نهائيًا.')) return;
-  try {
-    const res = await sbFetch(`memos?id=eq.${id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('فشل الحذف');
-    showToast('✅ تم حذف المذكرة');
-    memoArchiveCache = memoArchiveCache.filter(m => String(m.id) !== String(id));
-    const q = document.getElementById('memoSearchInput');
-    filterMemoArchive(q ? q.value : '');
-  } catch (e) {
-    showToast('❌ تعذر حذف المذكرة، تحقق من الاتصال', 'error');
-  }
 }
 
 // ---- أرشيف المذكرات: فتح البطاقة = معاينة للقراءة فقط (لا تغيير بيانات ولا حجز عدد)؛ التعديل بزر «تعديل المذكرة» وحده ----
@@ -556,7 +606,7 @@ function memoOvUnmount(ov) {
 }
 function memoPvAlive(my) { return my === memoPvSeq && !!memoPvScope && memoPvScope === memoScope(); }
 function memoSessionEnd() {                        // يُستدعى عند الخروج/استبدال الجلسة: لا تبقى معاينة ولا سجل محتفَظ به ولا إطار طباعة
-  memoPvSeq++; memoPvRec = null; memoPvScope = '';
+  memoPvSeq++; memoPvRec = null; memoPvScope = ''; _memoStash = null; _memoBodies = null; _memoBodiesScope = ''; _memoBodyHits = { key: '', map: {}, offline: false }; _memoBodySeq++; clearTimeout(_memoBodyTimer); _memoArchSeq++;
   memoPvUnmountAll();
 }
 function memoPvUnmountAll() {
@@ -658,12 +708,20 @@ function memoPrintCanvases(canvases, alive) {
   const imgs = Array.from(doc.images), go = () => { if (!alive()) { frame.remove(); return; } try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch (e) { showToast('❌ تعذرت الطباعة', 'error'); } };
   Promise.all(imgs.map(im => im.complete ? 1 : new Promise(r => { im.onload = im.onerror = r; }))).then(() => setTimeout(go, 150));
 }
-function memoEditFromPreview(my) {
+async function memoEditFromPreview(my) {
   if (!memoPvRec) return;
   if (!memoPvAlive(my) || memoPvRec.scope !== memoScope()) { memoSessionEnd(); return; }
   if (!memoCanEdit()) { showToast('⛔ تعديل المذكرات للمدير والمشرف فقط — المعاينة والطباعة متاحتان', 'error'); return; }
-  const rec = memoPvRec;
+  const rec = memoPvRec; let keep = false;
+  if (memoDraftDirty()) {            // مسودة غير محفوظة: لا تُفقد بصمت
+    const ch = await memoDraftChoice();
+    if (!ch) return;
+    if (!memoPvAlive(my) || memoPvRec !== rec) return;
+    keep = ch === 'keep';
+  }
+  try { const _b = document.getElementById('memoArchiveBody'), _q = document.getElementById('memoSearchInput'); if (window.ArcUI && _b) _memoReturn = ArcUI.snapshot(_b, { q: _q ? _q.value : '' }); } catch (e) { _memoReturn = null; }
   memoClosePreview();
+  if (keep) memoStashDraft(); else _memoStash = null;
   memoEnterEdit(rec);
 }
 // الدخول إلى التحرير (الوحيد المسموح به من الأرشيف): نفس ما كان يفعله فتح البطاقة سابقاً
@@ -676,6 +734,7 @@ function memoEnterEdit(rec) {
     document.getElementById('memoHomeView').style.display = 'none';
     document.getElementById('memoNewView').style.display = 'block';
     document.getElementById('memoArchiveView').style.display = 'none';
+    if (_memoReturn) pushLevel(showMemoArchive);      // N25R55: «رجوع» من المحرر يعيد الأرشيف لنفس السنة/الشهر/البحث/التمرير
     ensureMemoNumberUI();
     const numberField = document.getElementById('memo_number');
     numberField.value = wantNumber != null ? String(wantNumber) : (pend && pend.payload.number_mode === 'manual' ? String(pend.payload.memo_number) : (official !== null ? official : ''));
@@ -687,6 +746,7 @@ function memoEnterEdit(rec) {
     memoUpdateNumberHint();
     if (st.notes && st.notes.length) showToast('ℹ️ عُدِّل ' + st.notes.map(n => ({ body: 'المتن', subject: 'الموضوع', table: 'الجدول', att: 'المرفقات', stitle: 'عنوان مقدم الطلب', sname: 'اسم مقدم الطلب' }[n] || n)).join('، ') + ' من نسخة أقدم من التطبيق؛ أُعيد تنسيق هذه الأجزاء إلى الافتراضي وبقي غيرها', undefined);
     else showToast('📂 تم تحميل المذكرة، تكدر تعدّلها');
+    memoMarkClean();
   } catch (e) { showToast('❌ تعذر الفتح', 'error'); }
 }
 
