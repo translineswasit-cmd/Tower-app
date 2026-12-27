@@ -96,6 +96,7 @@
     if (!mk && y && !g.years.has(y)) y = '';
     if (mk) body.dataset.archiveMonth = mk; else delete body.dataset.archiveMonth;
     if (y) body.dataset.archiveYear = y; else delete body.dataset.archiveYear;
+    syncBack(body, s);
     let h = opts.banner || '';
     if (!g.total) { body.innerHTML = h + '<div class="empty-state">' + esc(opts.empty || 'لا توجد سجلات محفوظة بعد') + '</div>'; return; }
     const searching = !!opts.searching;
@@ -162,6 +163,27 @@
       s.focusKey = null; try { if (el) el.focus({ preventScroll: true }); } catch (e) {}
     }
   }
+
+  /* ---------- زر الرجوع العلوي العام (goBackFromOperation) ----------
+     مستند/معاينة ← مستندات الشهر ← الأشهر ← السنوات ← الصفحة الأم: ضغطة واحدة لكل طبقة. المعاينة طبقة نافذة (dlgBack) تُغلق أولاً دون مسّ حالة الأرشيف.
+     كل مستوى أعمق من الجذر يملك مدخلاً واحداً في levelStack (دالة رجوع واحدة لكل أرشيف) يُضاف/يُزال بحسب العمق الحالي. الصعود يستعمل go() نفسه كمسار النقر على المسار:
+     يحفظ تمرير المستوى الحالي ويستعيد تمرير الأب والتركيز، ولا يلمس حقل البحث ولا المسودات (خارج جسم الأرشيف). */
+  function upOne(body) {
+    // غير ظاهر (أُخفي بعرض آخر) أو عند الجذر أو غير متصل: مدخل قديم، لا نبتلع الضغطة
+    if (!body.isConnected || !body.getClientRects().length || !(body.dataset.archiveYear || body.dataset.archiveMonth)) { if (typeof goBackFromOperation === 'function') goBackFromOperation(); return; }   // مدخل قديم لأرشيف لم يعد معروضاً: لا نبتلع الضغطة
+    const m = body.dataset.archiveMonth, y = body.dataset.archiveYear || (m || '').slice(0, 4);
+    if (m === 'undated') return go(body, '', '', '[data-arc="undated"]');
+    if (m) return go(body, y, '', '[data-arc="month"][data-m="' + m + '"]');
+    return go(body, '', '', '[data-arc="year"][data-y="' + y + '"]');
+  }
+  function syncBack(body, s) {
+    if (typeof levelStack === 'undefined' || !Array.isArray(levelStack)) return;
+    const fn = s.backFn || (s.backFn = () => upOne(body));
+    const deep = body.isConnected && !(s.opts && s.opts.searching) && !!(body.dataset.archiveYear || body.dataset.archiveMonth);
+    const i = levelStack.lastIndexOf(fn);
+    if (deep && i < 0) levelStack.push(fn); else if (!deep && i >= 0) levelStack.splice(i, 1);
+  }
+  ARC.levelDepth = body => (body.dataset.archiveMonth ? 2 : (body.dataset.archiveYear ? 1 : 0));
 
   /* ---------- أحداث ---------- */
   function go(body, y, m, focusSel) {

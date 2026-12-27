@@ -200,21 +200,26 @@ function handleBackupFileSelected(input) {
 // لذلك 23514 ليس إثباتاً لحذف مؤكد. التجزئة تُجرى فقط عند هذه الحالة وللجداول الثلاثة، وتبدأ بنصفَي الدفعة الفاشلة (لا يُعاد إرسال الدفعة الأصلية).
 // الصلاحيات/الاتصال/الجلسة/أي خطأ آخر لا يُجزَّأ. النتيجة: {ok, rejected:[{id,code,state}], unresolved:[id]} — غير المحسوم = لم يصل جوابه (انقطاع) فلا يُعدّ ناجحاً ولا مرفوضاً.
 const BACKUP_ARCHIVE_TABLES = ['daily_reports', 'memos', 'thermal_official_forms'];
+// فقدان الجلسة بكل حالاته: لا رمز (invalid_session)، أو رفضها الخادم (revoked/expired/inactive/locked)، أو تغيّرت (session_changed/stale). ردّ كهذا يعني أن الطلب لم يُنفَّذ.
+const BACKUP_AUTH_LOST = ['invalid_session', 'session_changed', 'revoked', 'expired', 'inactive', 'locked'];
+const backupAuthLost = (o) => !!o && o.ok === false && !o.stale && BACKUP_AUTH_LOST.includes(o.code);   // stale (الردّ وصل بعد تغيّر الجلسة: النتيجة مجهولة) يُعالَج قبلها كغير محسوم
 const backupIs23514 = (o) => !!o && o.ok === false && o.code === 'constraint' && String(o.state) === '23514';
 async function restoreSplit(table, rows) {
-  const res = { ok: 0, rejected: [], unresolved: [] }; let cut = false;
+  const res = { ok: 0, rejected: [], unresolved: [], notSent: [], cut: false }; let cut = false;
   const idOf = r => (r && r.id != null) ? String(r.id) : '?';
   async function part(part_) {
-    if (cut) { part_.forEach(r => res.unresolved.push(idOf(r))); return; }
+    if (cut) { part_.forEach(r => res.notSent.push(idOf(r))); return; }
     let out;
     try { out = await csCall('app_data_restore', { p_table: table, p_rows: part_ }, { timeout: 120000 }); } catch (e) { out = { net: true }; }
     if (!out || out.stale || out.net) { cut = true; part_.forEach(r => res.unresolved.push(idOf(r))); return; }     // لا جواب: غير محسوم، ونتوقف عن الإرسال
+    if (backupAuthLost(out)) { cut = true; part_.forEach(r => res.notSent.push(idOf(r))); return; }     // الجلسة مفقودة/تغيّرت: الطلب لم يُنفَّذ، نوقف كل شيء
     if (out.ok === true) { res.ok += part_.length; return; }
     if (backupIs23514(out) && part_.length > 1) { await half(part_); return; }
     part_.forEach(r => res.rejected.push({ id: idOf(r), code: out.code, state: out.state }));
   }
   async function half(rs) { const mid = rs.length >> 1; await part(rs.slice(0, mid)); await part(rs.slice(mid)); }
   await half(rows);
+  res.cut = cut;
   return res;
 }
 
@@ -244,7 +249,7 @@ async function startBackupRestore() {
   btn.disabled = true;
   document.getElementById('backupRestoreLog').textContent = '';
   const CHUNK_SIZE = 200;
-  let totalOk = 0, totalFail = 0, totalUnres = 0;
+  let totalOk = 0, totalFail = 0, totalUnres = 0, totalNotSent = 0, interrupted = false, lastTouched = -1;
 
   // مهم: نستعيد بترتيب BACKUP_TABLES الثابت لا بترتيب مفاتيح الملف — لأن جداول مثل treatments
   // مرتبطة بـ inspections، فلو انستعادت قبلها تُرفض صفوفها كلها بسبب المفتاح الأجنبي.
@@ -253,24 +258,32 @@ async function startBackupRestore() {
   const orderedTables = BACKUP_TABLES.filter(t => fileTables.includes(t))
     .concat(fileTables.filter(t => !BACKUP_TABLES.includes(t)));
 
-  for (const table of orderedTables) {
+  for (let ti = 0; ti < orderedTables.length && !interrupted; ti++) {
+    const table = orderedTables[ti]; lastTouched = ti;
     const rows = pendingRestoreData.tables[table] || [];
     if (!rows.length) { backupLog(`⏭️ ${table}: فاضي، تم تخطيه`); continue; }
     // v335: الحسابات لا تُكتب مباشرة بالجدول من الواجهة (كتابة الدور/كلمة المرور محجوبة): تُنشأ من إدارة الأعضاء
     if (table === 'users') { backupLog(`⏭️ users: ${rows.length} صف لم تُستعاد — الحسابات تُنشأ/تُعدَّل من "إدارة الأعضاء" فقط`); continue; }
-    let tableOk = 0, tableFail = 0, tableUnres = 0;
+    let tableOk = 0, tableFail = 0, tableUnres = 0, tableNotSent = 0;
     for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+      if (interrupted) { tableNotSent += rows.length - i; break; }
       const chunk = rows.slice(i, i + CHUNK_SIZE);
       try {
         // v335-C5: دمج بالمفتاح الأساسي عبر الخادم (مدير فقط، جداول ثابتة، جداول نظام العمليات مرفوضة)
         const out = await csCall('app_data_restore', { p_table: table, p_rows: chunk }, { timeout: 120000 });
         if (out.stale) throw new Error('تغيّرت الجلسة');
+        if (backupAuthLost(out)) {
+          // فُقدت الجلسة أو تغيّرت (invalid_session وغيرها): الطلب لم يُنفَّذ؛ الصفوف المتبقية في هذا الجدول لم تُرسل، ونوقف الاستعادة كلها
+          interrupted = true; tableNotSent += rows.length - i;
+          backupLog(`⛔ ${table}: فُقدت الجلسة أو تغيّرت (${out.code || 'session_changed'}) — ${rows.length - i} صف لم تُرسل`);
+          break;
+        }
         if (out.net) throw new Error('لا يوجد اتصال');
         if (out.ok === true) { tableOk += chunk.length; } else if (BACKUP_ARCHIVE_TABLES.includes(table) && chunk.length > 1 && backupIs23514(out)) {
           // رفض الخادم الدفعة بقيد 23514 (قد يكون مستنداً محذوفاً من الأرشيف أو قيداً آخر): نقسّم لاستعادة ما يقبله الخادم وتحديد ما يرفضه. لا نعيد إرسال الدفعة الأصلية.
           backupLog(`ℹ️ ${table}: رفض الخادم الدفعة بقيد (constraint / 23514) — تجزئة لاستعادة المقبول وتحديد المرفوض`);
           const sp = await restoreSplit(table, chunk);
-          tableOk += sp.ok; tableFail += sp.rejected.length; tableUnres += sp.unresolved.length;
+          tableOk += sp.ok; tableFail += sp.rejected.length; tableUnres += sp.unresolved.length; tableNotSent += sp.notSent.length; if (sp.cut) interrupted = true;
           sp.rejected.forEach(f => backupLog(`⛔ ${table}: لم يُستعَد الصف ${f.id} — رفضه الخادم (${f.code || 'خطأ'}${f.state ? ' / ' + f.state : ''})${f.state === '23514' ? ': قيد 23514 قد يعني مستنداً محذوفاً من الأرشيف أو قيداً آخر، لم يُحسم السبب' : ''}`));
           if (sp.unresolved.length) backupLog(`❓ ${table}: انقطع الاتصال أو الجلسة أثناء التجزئة — ${sp.unresolved.length} صف غير محسومة (لا نعرف إن استُعيدت): ${sp.unresolved.slice(0, 20).join(', ')}${sp.unresolved.length > 20 ? ' …' : ''} — أعد الاستعادة بعد عودة الاتصال (الدمج آمن للتكرار)`);
         } else {
@@ -278,14 +291,24 @@ async function startBackupRestore() {
           backupLog(`⚠️ ${table}: فشل جزء من الدفعة (${out.code || 'خطأ'}${out.state ? ' / ' + out.state : ''})`);
         }
       } catch (e) {
-        tableUnres += chunk.length;       // لا جواب من الخادم: غير محسومة (قد تكون وصلت أو لا)
+        tableUnres += chunk.length; interrupted = true;       // لا جواب من الخادم أو تغيّرت الجلسة: غير محسومة (قد تكون وصلت أو لا) — نوقف الاستعادة كلها
         backupLog(`❓ ${table}: خطأ اتصال (${e.message}) — ${chunk.length} صف غير محسومة (لا نعرف إن استُعيدت)`);
       }
     }
-    totalOk += tableOk; totalFail += tableFail; totalUnres += tableUnres;
-    backupLog(`${tableFail || tableUnres ? '⚠️' : '✅'} ${table}: ${tableOk} صف تم دمجها${tableFail ? `، ⛔ ${tableFail} صف مرفوضة/فشلت` : ''}${tableUnres ? `، ❓ ${tableUnres} غير محسومة` : ''}`);
+    totalOk += tableOk; totalFail += tableFail; totalUnres += tableUnres; totalNotSent += tableNotSent;
+    backupLog(`${tableFail || tableUnres ? '⚠️' : '✅'} ${table}: ${tableOk} صف تم دمجها${tableFail ? `، ⛔ ${tableFail} صف مرفوضة/فشلت` : ''}${tableUnres ? `، ❓ ${tableUnres} غير محسومة` : ''}${tableNotSent ? `، ⏹️ ${tableNotSent} لم تُرسل` : ''}`);
   }
 
+  // N25R55 Archive3a3: انقطاع الاتصال أو تغيّر الجلسة يوقف الاستعادة بالكامل: لا جداول لاحقة ولا بيانات محلية. الصفوف التي لم تُرسل تُعدّ ولا تُحسب نجاحاً ولا فشلاً.
+  if (interrupted) {
+    for (let k = 0; k < orderedTables.length; k++) {
+      const t = orderedTables[k]; const n = (pendingRestoreData.tables[t] || []).length;
+      if (!n) continue;
+      if (orderedTables.indexOf(t) > lastTouched) { totalNotSent += n; backupLog(`⏹️ ${t}: ${n} صف لم تُرسل — أُوقفت الاستعادة`); }
+    }
+    if (pendingRestoreData.local && Object.keys(pendingRestoreData.local).length) backupLog(`⏹️ البيانات المحلية (${Object.keys(pendingRestoreData.local).length} عنصر) لم تُستعَد — أُوقفت الاستعادة`);
+    backupLog(`\n⛔ توقفت الاستعادة بالكامل: انقطع الاتصال أو فُقدت الجلسة أو تغيّرت. لم يُنفَّذ أي شيء بعد نقطة الانقطاع. بعد عودة الاتصال أعد اختيار الملف والاستعادة (الدمج بالمفتاح الأساسي آمن للتكرار).`);
+  } else
   // استعادة البيانات المحلية (تبويبات الخطوط المفتوحة وجلسة الكشف الحراري الجارية — خاصة بكل جهاز)
   if (pendingRestoreData.local) {
     let localCount = 0;
@@ -295,9 +318,9 @@ async function startBackupRestore() {
     if (localCount) backupLog(`📁 تمت استعادة ${localCount} عنصر من البيانات المحلية (تحتاج إعادة فتح التطبيق لتظهر)`);
   }
 
-  backupLog(`\n${totalFail || totalUnres ? '⚠️' : '✅'} انتهت الاستعادة: ${totalOk} صف نجحت${totalFail ? `، ${totalFail} صف فشلت/رُفضت` : ''}${totalUnres ? `، ${totalUnres} صف غير محسومة` : ''}.`);
+  backupLog(`\n${totalFail || totalUnres || interrupted ? '⚠️' : '✅'} انتهت الاستعادة: ${totalOk} صف نجحت${totalFail ? `، ${totalFail} صف فشلت/رُفضت` : ''}${totalUnres ? `، ${totalUnres} صف غير محسومة` : ''}${totalNotSent ? `، ${totalNotSent} صف لم تُرسل` : ''}${interrupted ? ' — الاستعادة غير مكتملة' : ''}.`);
   backupLog(`🔑 تذكير: كلمات المرور لا تُستعاد — أي حساب مُستعاد يحتاج المدير يعيّن له كلمة مرور جديدة.`);
-  showToast((totalFail || totalUnres) ? '⚠️ انتهت الاستعادة مع بعض الأخطاء — راجع السجل بالأسفل' : '✅ تمت الاستعادة بنجاح', (totalFail || totalUnres) ? 'error' : undefined);
+  showToast(interrupted ? '⛔ توقفت الاستعادة بالكامل (انقطاع/تغيّر الجلسة) — راجع السجل' : (totalFail || totalUnres) ? '⚠️ انتهت الاستعادة مع بعض الأخطاء — راجع السجل بالأسفل' : '✅ تمت الاستعادة بنجاح', (interrupted || totalFail || totalUnres) ? 'error' : undefined);
   btn.disabled = false;
   pendingRestoreData = null;
   document.getElementById('backupRestoreConfirmInput').value = '';

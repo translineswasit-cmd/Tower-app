@@ -1,7 +1,9 @@
 /* N25R54 — توحيد الأرقام: الأرقام العربية الهندية (٠-٩) والفارسية (۰-۹) تتحوّل فور الكتابة أو اللصق إلى 0-9 في كل الحقول والنصوص القابلة للتحرير.
    - يحوّل النص المُدخَل حديثاً فقط (beforeinput: كتابة/لصق/إفلات)، لا محتوى الحقل القديم ولا عند تحريك المؤشر: لا يغيّر سجلاً قديماً ولا عرضاً ولا طباعة ولا تصديراً، ولا يلمس قاعدة البيانات.
    - مستثنى بالكامل: المذكرات (تحرير/معاينة/أرشيف/ترقيم رسمي)، كلمات المرور والرموز السرية وحقول الدخول/الحساب، وأي عنصر عليه data-no-digits.
-   - التحويل 1:1 بنفس الطول فلا يتحرك المؤشر. */
+   - التحويل 1:1 بنفس الطول فلا يتحرك المؤشر.
+   - N25R55 Archive3a3: حقول type=number لا تكشف المؤشر/التحديد على WebKit/iOS ويفشل فيها execCommand (فيسقط الرقم العربي). لذلك تُحوَّل (الثابتة والديناميكية) إلى type=text مع inputmode=decimal
+     (وسم data-dn-num) ويُحافَظ على التحقق الرقمي بتنقية فورية: 0-9 و«.» واحدة و«-» في البداية فقط (الفاصلة/«٫» تصير «.»)، مع حفظ المؤشر. الإدراج: execCommand ثم تحقّق أنه غيّر القيمة فعلاً، وإلا setRangeText بالمؤشر/التحديد الحقيقي. */
 (function () {
   'use strict';
   if (window.DigitsNorm) return;
@@ -50,7 +52,16 @@
     if (!e.cancelable) return;                                  // مسار الاحتياط عند input
     e.preventDefault();
     var c = conv(txt), ok = false;
+    var before = ctl ? ctl.value : null, sa = null, sb = null, expected = null;
+    if (ctl) { try { sa = ctl.selectionStart; sb = ctl.selectionEnd; if (sa != null && sb != null) expected = before.slice(0, sa) + c + before.slice(sb); } catch (x) {} }   // التحديد الأصلي والنتيجة المتوقعة قبل أي محاولة
     try { ok = document.execCommand('insertText', false, c); } catch (x) { ok = false; }
+    if (ok && ctl && c !== '') {
+      // النجاح = القيمة صارت النتيجة المتوقعة تماماً (استبدال ١٢٣ المحددة بـ123 يعطي القيمة نفسها وهو نجاح، فلا نعيد الإدراج).
+      // WebKit قد يُرجع true دون إدراج (القيمة = before وexpected مختلفة) أو بنتيجة غير متوقعة: فشل ← نستعيد الحالة الأصلية ثم المسار البديل
+      if (expected != null) {
+        if (ctl.value !== expected) { if (ctl.value !== before) ctl.value = before; try { ctl.setSelectionRange(sa, sb); } catch (x) {} ok = false; }
+      } else if (ctl.value === before) ok = false;
+    }
     if (!ok && ctl && (ctl.getAttribute('type') || '').toLowerCase() === 'number') {
       // حقل number لا يكشف المؤشر ولا التحديد: لا إلحاق أعمى. نكتب فقط حين يكون الموضع معلوماً بيقين: حقل فارغ، أو التحديد يغطي القيمة كاملة. غير ذلك: لا تغيير.
       try {
@@ -59,7 +70,7 @@
         ok = true;
       } catch (x) {}
     }
-    if (!ok && ctl) { try { var a = ctl.selectionStart, b = ctl.selectionEnd; ctl.setRangeText(c, a, b, 'end'); ctl.dispatchEvent(new Event('input', { bubbles: true })); ok = true; } catch (x) {} }
+    if (!ok && ctl) { try { var a = sa != null ? sa : ctl.selectionStart, b = sb != null ? sb : ctl.selectionEnd; ctl.setRangeText(c, a, b, 'end'); ctl.dispatchEvent(new Event('input', { bubbles: true })); ok = true; } catch (x) {} }
     if (!ok && ed) { try { var sel = window.getSelection(); if (sel.rangeCount) { var r = sel.getRangeAt(0); r.deleteContents(); var tn = document.createTextNode(c); r.insertNode(tn); r.setStartAfter(tn); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); ed.dispatchEvent(new Event('input', { bubbles: true })); } } catch (x) {} }
   }, true);
   // احتياط (إدراج لم يكن قابلاً للإلغاء، كاقتراح لوحة المفاتيح): نحوّل المدرَج فقط، أي المقطع المنتهي عند موضع المؤشر بطول الفرق عن الحالة السابقة
@@ -77,5 +88,56 @@
     ctl.value = v.slice(0, start) + conv(seg) + v.slice(end);
     try { ctl.setSelectionRange(a, b); } catch (x) {}
   }, true);
-  window.DigitsNorm = { conv: conv, has: function (s) { return RE.test(String(s)); }, excluded: excluded };
+  // ---- حقول number -> text+inputmode (موثوق على WebKit/iOS) مع الحفاظ على التحقق الرقمي ----
+  var NUMSEL = 'input[type="number"]';
+  function numClean(v) {
+    v = conv(v).replace(/[\u066B,]/g, '.').replace(/[^0-9.\-]/g, '');
+    var out = '', dot = false;
+    for (var i = 0; i < v.length; i++) { var ch = v.charAt(i); if (ch === '-') { if (out === '' && i === 0) out += ch; } else if (ch === '.') { if (!dot) { dot = true; out += ch; } } else out += ch; }
+    return out;
+  }
+  function convertNumber(el) {
+    try {
+      if (!el || el.nodeType !== 1 || el.tagName !== 'INPUT') return;
+      if ((el.getAttribute('type') || '').toLowerCase() !== 'number' || excluded(el)) return;
+      var v = el.value;
+      el.setAttribute('data-dn-num', '1'); el.setAttribute('type', 'text');
+      if (!el.hasAttribute('inputmode')) el.setAttribute('inputmode', 'decimal');
+      if (el.value !== v) el.value = v;   // القيمة كما كانت (المنقّاة أصلاً من المتصفح): لا نغيّر أي رقم قديم
+    } catch (x) {}
+  }
+  function convertTree(root) {
+    if (!root || root.nodeType !== 1) return;
+    if (root.matches && root.matches(NUMSEL)) convertNumber(root);
+    if (root.querySelectorAll) { var l = root.querySelectorAll(NUMSEL); for (var i = 0; i < l.length; i++) convertNumber(l[i]); }
+  }
+  document.addEventListener('input', function (e) {   // تنقية فورية بعد أي إدخال (كتابة/لصق/اقتراح): الحروف والرموز غير الرقمية تُحذف والمؤشر يُحفظ
+    var el = e.target; if (!el || el.nodeType !== 1 || el.getAttribute('data-dn-num') !== '1' || e.isComposing) return;
+    var v = el.value, c = numClean(v); if (c === v) return;
+    var pos = null; try { pos = el.selectionStart; } catch (x) {}
+    el.value = c;
+    if (pos != null) { try { var np = numClean(v.slice(0, pos)).length; el.setSelectionRange(np, np); } catch (x) {} }
+  }, true);
+  function sanitizeNum(el) {
+    if (!el || el.nodeType !== 1 || el.getAttribute('data-dn-num') !== '1') return;
+    var v = el.value, c = numClean(v); if (c === v) return;
+    var pos = null; try { pos = el.selectionStart; } catch (x) {}
+    el.value = c;
+    if (pos != null) { try { var np = numClean(v.slice(0, pos)).length; el.setSelectionRange(np, np); } catch (x) {} }
+  }
+  // IME: أثناء التركيب لا نلمس الحقل؛ عند انتهائه (وبعد آخر input في Safari) ننقّي القيمة النهائية
+  document.addEventListener('compositionend', function (e) { var el = e.target; setTimeout(function () { sanitizeNum(el); }, 0); sanitizeNum(el); }, true);
+  document.addEventListener('focusin', function (e) { var el = e.target; if (el && el.nodeType === 1 && el.tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'number') convertNumber(el); }, true);   // احتياط: حقل أُنشئ/غُيّر نوعه بمسار لم تلتقطه المراقبة
+  try {
+    convertTree(document.documentElement);
+    document.addEventListener('DOMContentLoaded', function () { convertTree(document.documentElement); });
+    new MutationObserver(function (muts) {
+      for (var i = 0; i < muts.length; i++) {
+        var m = muts[i];
+        if (m.type === 'attributes') { if (m.target.getAttribute && (m.target.getAttribute('type') || '').toLowerCase() === 'number') convertNumber(m.target); continue; }
+        for (var j = 0; j < m.addedNodes.length; j++) convertTree(m.addedNodes[j]);
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['type'] });
+  } catch (x) {}
+  window.DigitsNorm = { conv: conv, has: function (s) { return RE.test(String(s)); }, excluded: excluded, numClean: numClean };
 })();
