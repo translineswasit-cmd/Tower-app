@@ -692,7 +692,7 @@ async function buildThermalNotesCardCanvas(lineName, towerNumber, notes) {
   let y = PAD + 12;
   ctx.fillStyle = '#1A2A46';
   ctx.font = 'bold 14px Tahoma, Arial, sans-serif';
-  ctx.fillText(`الخط: ${lineName||'-'}   |   برج: ${towerNumber||'-'}   |   🌡️ الكشف الحراري`, CARD_W - PAD, y);
+  ctx.fillText(`الخط: ${lineOfficialName(lineName)||'-'}   |   برج: ${towerNumber||'-'}   |   🌡️ الكشف الحراري`, CARD_W - PAD, y);
   y += 18;
   ctx.strokeStyle = '#E2E8F0'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(CARD_W - PAD, y); ctx.stroke();
@@ -849,7 +849,7 @@ async function buildReportInspectionCardCanvas(r, categories) {
   let y = PAD + 12;
   ctx.fillStyle = '#1A2A46';
   ctx.font = 'bold 14px Tahoma, Arial, sans-serif';
-  ctx.fillText(`الخط: ${r.line_name||'-'}   |   برج: ${r.tower_number||'-'}   |   التاريخ: ${r.inspection_date||'-'}   |   الفني: ${r.created_by_name||'-'}`, CARD_W - PAD, y);
+  ctx.fillText(`الخط: ${lineOfficialName(r.line_name)||'-'}   |   برج: ${r.tower_number||'-'}   |   التاريخ: ${r.inspection_date||'-'}   |   الفني: ${r.created_by_name||'-'}`, CARD_W - PAD, y);
   y += 18;
   ctx.strokeStyle = '#E2E8F0'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(CARD_W - PAD, y); ctx.stroke();
@@ -886,7 +886,7 @@ async function buildInsulatorImageCard(r, insImg, titleLabel) {
   let y = PAD;
   ctx.fillStyle = '#1A2A46';
   ctx.font = 'bold 13px Tahoma, Arial, sans-serif';
-  ctx.fillText(`${titleLabel} — الخط: ${r.line_name||'-'} | برج: ${r.tower_number||'-'}`, CARD_W - PAD, y);
+  ctx.fillText(`${titleLabel} — الخط: ${lineOfficialName(r.line_name)||'-'} | برج: ${r.tower_number||'-'}`, CARD_W - PAD, y);
   y += 16;
 
   if (insImgEl) {

@@ -49,7 +49,7 @@ function renderOfficialFormArchiveList() {
   if (!window.ArcUI) { ensureArchiveUi().then(() => renderOfficialFormArchiveList()).catch(() => {}); return; }
   const term = ((document.getElementById('officialFormArchiveSearch') || {}).value || '').trim();
   let list = docqMerge('thermal_form', _ofArchive.rows || []);
-  if (term) list = list.filter(f => [f.line_name, f.inspection_date, f.created_by].some(v => String(v || '').includes(term)));
+  if (term) list = list.filter(f => [f.line_name, lineOfficialName(f.line_name), f.inspection_date, f.created_by].some(v => String(v || '').includes(term)));
   list.sort((a, b) => archiveLineOrder(a, b, 'inspection_date'));
   const esc = ArcUI.esc;
   const banner = _ofArchive.stale ? docqStaleBanner(_ofArchive.at) : '';
@@ -105,7 +105,7 @@ async function openOfficialFormFromArchiveImpl(id, tok) {
   const ok = ArcUI.guard(), body = document.getElementById('officialFormArchiveBody'), q = document.getElementById('officialFormArchiveSearch');
   const snap = ArcUI.snapshot(body); let rec = null;
   const pv = ArcUI.openPreview({
-    title: '⏳ جاري تحميل الاستمارة…', onClose: () => { try { ArcUI.invalidate(); } catch (e) {} },
+    raw: true, title: '⏳ جاري تحميل الاستمارة…', onClose: () => { try { ArcUI.invalidate(); } catch (e) {} },
     buttons: [
       { id: 'pr', label: '🖨️ طباعة', disabled: true, fn: () => ofPreviewRun(rec, () => printOfficialFormImpl()) },
       { id: 'pdf', label: '📄 PDF', disabled: true, fn: () => ofPreviewRun(rec, () => exportOfficialFormPDFImpl()) },

@@ -241,7 +241,7 @@ function fmtDateTime(dt) {
 function tgPreview(r) {
   if (!r || !window.ArcUI) return;
   const e = ArcUI.esc, d = fmtDateTime;
-  const pv = ArcUI.openPreview({ title: 'معاينة للقراءة فقط — ' + (r.line_name || ''), onClose: () => { try { ArcUI.invalidate(); } catch (x) {} }, buttons: [] });
+  const pv = ArcUI.openPreview({ raw: true, title: 'معاينة للقراءة فقط — ' + (r.line_name || ''), onClose: () => { try { ArcUI.invalidate(); } catch (x) {} }, buttons: [] });
   pv.setBody('<div class="pv-card"><h4>📨 ' + e(r.line_name || '—') + '</h4><div class="pv-kv"><span>الحالة: ' + e(r.status || '—') + '</span><span>العمل: ' + e(r.work_type || '—') + '</span><span>⏱️ ' + e(d(r.outage_from)) + ' ← ' + e(d(r.outage_to)) + '</span>' + (r.work_order_no ? '<span>أمر العمل ' + e(r.work_order_no) + ' | ' + e(r.work_order_date || '') + '</span>' : '') + '<span>👤 ' + e(r.created_by || '—') + '</span></div>' + (r.notes ? '<div class="pv-txt">' + e(r.notes) + '</div>' : '') + '</div>');
 }
 async function renderTelegramLog() {

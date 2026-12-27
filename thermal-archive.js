@@ -90,7 +90,7 @@ async function bulkDeleteThermal() {
     try {
       const tgRes = await sbFetch(`work_telegrams?line_name=eq.${encodeURIComponent(lineName)}&status=neq.تنفذت&select=id`);
       const telegrams = await tgRes.json();
-      if (telegrams.length && confirm(`⚠️ يوجد ${telegrams.length} برقية عمل غير منفذة لخط "${lineName}". حذفها أيضًا؟`)) {
+      if (telegrams.length && confirm(`⚠️ يوجد ${telegrams.length} برقية عمل غير منفذة لخط "${lineOfficialName(lineName)}". حذفها أيضًا؟`)) {
         await Promise.all(telegrams.map(t => sbFetch(`work_telegrams?id=eq.${t.id}`, { method: 'DELETE' })));
         showToast('🗑️ تم حذف برقيات العمل المرتبطة بخط ' + lineName);
       }
@@ -115,7 +115,7 @@ async function deleteThermalRecord(id, lineName) {
         const tgRes = await sbFetch(`work_telegrams?line_name=eq.${encodeURIComponent(lineName)}&status=neq.تنفذت&select=id,status,created_at`);
         const telegrams = await tgRes.json();
         if (telegrams.length) {
-          if (confirm(`⚠️ يوجد ${telegrams.length} برقية عمل غير منفذة لنفس الخط "${lineName}". هل تريد حذفها أيضًا؟`)) {
+          if (confirm(`⚠️ يوجد ${telegrams.length} برقية عمل غير منفذة لنفس الخط "${lineOfficialName(lineName)}". هل تريد حذفها أيضًا؟`)) {
             await Promise.all(telegrams.map(t => sbFetch(`work_telegrams?id=eq.${t.id}`, { method: 'DELETE' })));
             showToast('🗑️ تم حذف برقيات العمل المرتبطة');
           }

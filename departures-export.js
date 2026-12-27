@@ -664,7 +664,7 @@ async function depxRunExport(selectedTowers, categories, run, sc, isLive) {
     first = false;
 
     const lineHeaderImg = drawArabicTextPNG([
-      { text: `🚨 خط: ${lineName} — ${activeTowers.length} برج`, fontSize: 16, fontWeight: 'bold', color: '#fff', bg: '#1a2e4a', padY: 10 }
+      { text: `🚨 خط: ${lineOfficialName(lineName)} — ${activeTowers.length} برج`, fontSize: 16, fontWeight: 'bold', color: '#fff', bg: '#1a2e4a', padY: 10 }
     ], pageW - margin * 2);
     let y = margin;
     if (lineHeaderImg) {

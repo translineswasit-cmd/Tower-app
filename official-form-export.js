@@ -97,7 +97,7 @@ function placeOfficialFormStampInDoc(doc) {
 function printOfficialFormImpl() {
   const html = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
     <title></title><style>@page{margin:0}body{font-family:Arial,sans-serif;padding:20px;margin:0}</style>
-    </head><body>${buildOfficialFormBodyHTML()}</body></html>`;
+    </head><body>${buildOfficialFormBodyHTML()}</body></html>`;   // N25R56 Plan2b: الاسم الرسمي في الطباعة الجديدة
   let frame = document.getElementById('officialFormPrintFrame');
   if (frame) frame.remove();
   frame = document.createElement('iframe');

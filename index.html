@@ -1369,6 +1369,11 @@ tbody tr:hover { background: #F7FAFC; }
 <!-- printStaffRosterModalBg: تُركَّب عند الطلب من staff-roster-print.js -->
 
 <!-- DAILY REPORT -->
+<div class="page" id="page-annualPlan">
+  <div class="page-title">🗓️ المنهاج السنوي</div>
+  <div id="apRoot"><div class="empty-state">⏳ جاري التحميل…</div></div>
+</div>
+
 <div class="page" id="page-dailyReport">
   <div class="page-title">📅 التقرير اليومي (الموقف اليومي للخطوط)</div>
 
@@ -1382,11 +1387,12 @@ tbody tr:hover { background: #F7FAFC; }
     <div class="form-card">
       <div class="field">
         <label>التاريخ</label>
-        <input type="date" id="dr_date" style="padding:9px 12px;border:1.5px solid #E2E8F0;border-radius:8px;font-family:inherit;font-size:0.88rem;width:100%">
+        <input type="date" id="dr_date" onchange="try{drPlanSuggestClear()}catch(e){}" style="padding:9px 12px;border:1.5px solid #E2E8F0;border-radius:8px;font-family:inherit;font-size:0.88rem;width:100%">
       </div>
       <button class="btn btn-primary" style="margin-top:10px" onclick="generateDailyReport()">🔍 توليد التقرير</button>
     </div>
 
+    <div id="drPlanSuggest" style="margin-top:12px"></div>
     <div id="dailyReportRowsWrap" style="margin-top:16px"></div>
 
     <div id="dailyReportActions" style="display:none;margin-top:14px;gap:10px;flex-wrap:wrap" class="dep-tabs">
@@ -1448,6 +1454,7 @@ tbody tr:hover { background: #F7FAFC; }
   <div class="page-title">📑 الاستمارات</div>
   <div class="thermal-cards">
     <div class="card" id="formsDailyReportCard" onclick="openDailyReportFeature();"><span class="icon">📅</span><span class="label">التقرير اليومي</span><span class="sublabel">الموقف اليومي للخطوط</span></div>
+    <div class="card" id="formsAnnualPlanCard" onclick="openAnnualPlanFeature();"><span class="icon">🗓️</span><span class="label">المنهاج السنوي</span><span class="sublabel">خطة العمل وتقدّم الإنجاز</span></div>
     <div class="card" onclick="openMemoFeature();"><span class="icon">📝</span><span class="label">مذكرة</span><span class="sublabel">مذكرة رسمية</span></div>
     <div class="card" onclick="openWorkOrdersFeature();"><span class="icon">📋</span><span class="label">أوراق الواجب</span><span class="sublabel">تسجيل وأرشيف واجبات الفرق</span></div>
   </div>
@@ -1538,7 +1545,7 @@ tbody tr:hover { background: #F7FAFC; }
 </div>
 
 <!-- MEMO -->
-<div class="page" id="page-memo">
+<div class="page" id="page-memo" data-line-raw>
 
   <div id="memoHomeView">
     <div class="page-title">📝 مذكرة</div>
@@ -1753,6 +1760,80 @@ function lineNamePairDouble(name) {
   const m = /(^|[^0-9])([1-4])\+([1-4])($|[^0-9])/.exec(t);
   return !!m && Number(m[3]) === Number(m[2]) + 1;
 }
+// N25R56 Plan2b: الأسماء الرسمية الثلاثة — طبقة عرض فقط. مفتاح الهوية الداخلي (الاسم القديم + لاحقة الجهد) يبقى حرفياً في كل ما يُخزَّن ويُرسَل ويُقارَن
+// (lines_info.name، ref_line/ref_tower، line_config، hist_*، tower_alias/meta، كل السجلات التاريخية وتقارير اليوم). الاسم الرسمي يظهر للمستخدم فقط ويُردّ للمفتاح القديم عند أي حدّ (إرسال/استيراد/نسخ محلي/بحث).
+// مطابقة حرفية فقط (لا contains ولا تشابه ولا حذف أرقام): «واسط - نعمانية» الرسمي = القديم «رقم 3» فقط، ولا علاقة له بـ«واسط الحرارية - نعمانية» ولا بـ«تاب النعمانية».
+// LINE_OFFICIAL_ENABLED=false يعيد السلوك السابق كلياً (مفتاح إيقاف يدوي). لا ينشئ هوية جديدة: الأسماء الرسمية ليست في الكتالوج ولا في أي جدول هوية.
+const LINE_OFFICIAL_PAIRS = [['واسط - نعمانية (1+2)', 'تاب النعمانية'], ['واسط - نعمانية رقم 3', 'واسط - نعمانية'], ['واسط - حقل الاحدب', 'تاب الاحدب']];
+const LINE_OFFICIAL = {}; const LINE_OFFICIAL_REV = {}; LINE_OFFICIAL_PAIRS.forEach(p => { LINE_OFFICIAL[p[0]] = p[1]; LINE_OFFICIAL_REV[p[1]] = p[0]; });
+const LINE_OFFICIAL_VERSION = 'N25R56-Plan2b';
+let LINE_OFFICIAL_ENABLED = true;
+function _lineSplitKv(n) { const m = /^(.*?)(\s+(?:400|132)\s*ك\.ف)$/.exec(String(n == null ? '' : n)); return m ? [m[1], m[2]] : [String(n == null ? '' : n), '']; }
+function lineOfficialName(key) {   // مفتاح داخلي (أو مفتاح + لاحقة جهد) ← اسم رسمي للعرض؛ أي اسم آخر كما هو
+  if (!LINE_OFFICIAL_ENABLED || key == null || typeof key !== 'string') return key; const [b, kv] = _lineSplitKv(key);
+  return Object.prototype.hasOwnProperty.call(LINE_OFFICIAL, b) ? LINE_OFFICIAL[b] + kv : key;
+}
+function lineKeyOf(name) {   // اسم رسمي (أو قديم) ← مفتاح الهوية الداخلي القديم (يحفظ لاحقة الجهد)؛ أي اسم آخر كما هو
+  if (!LINE_OFFICIAL_ENABLED || name == null || typeof name !== 'string') return name; const [b, kv] = _lineSplitKv(name.trim());
+  return Object.prototype.hasOwnProperty.call(LINE_OFFICIAL_REV, b) ? LINE_OFFICIAL_REV[b] + kv : name;
+}
+const _LINE_OLD_RE = new RegExp('(?<![\\u0621-\\u064A\\u0660-\\u0669A-Za-z0-9])(' + LINE_OFFICIAL_PAIRS.map(p => p[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((x, y) => y.length - x.length).join('|') + ')(?![\\u0621-\\u064A0-9])', 'g');
+const _LN_KEYS_RE = new RegExp('^([^\\u0621-\\u064AA-Za-z0-9]*)(' + LINE_OFFICIAL_PAIRS.map(p => p[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((x, y) => y.length - x.length).join('|') + ')((?:\\s+(?:400|132)\\s*\\u0643\\.\\u0641)?)([^\\u0621-\\u064AA-Za-z0-9]*)$');
+function lineDisplayText(t) {   // Plan2b1: «تسمية خط» فقط — النص كله = [رموز/إيموجي اختيارية] + مفتاح خط كامل (+ لاحقة جهد اختيارية) + [رموز بلا حروف/أرقام]. أي جملة أو ملاحظة تحوي المفتاح لا تُمس أبداً.
+  if (!LINE_OFFICIAL_ENABLED || typeof t !== 'string' || (t.indexOf('نعمانية') < 0 && t.indexOf('الاحدب') < 0)) return t;
+  const m = _LN_KEYS_RE.exec(t.trim()); if (!m) return t;
+  const lead = /^\s*/.exec(t)[0], tail = /\s*$/.exec(t)[0];
+  return lead + m[1] + LINE_OFFICIAL[m[2]] + m[3] + m[4] + tail;
+}
+function lineSearchText(key) { const o = lineOfficialName(key); return o !== key ? key + ' ' + o : String(key == null ? '' : key); }   // بحث بالاسمين
+function lineQueryMatch(key, q) { q = String(q == null ? '' : q).trim().toLowerCase(); if (!q) return true; return lineSearchText(key).toLowerCase().indexOf(q) >= 0; }
+// حقول الهوية الفعلية فقط (جرد استدعاءات csCall/dataApi): قيمة نصية = اسم خط، أو مصفوفة أسماء. لا /line/i ولا حقول عرض ولا نصوص حرّة.
+const _LINE_KEY_SCALAR = { line_name: 1, p_line_name: 1, p_line: 1 }, _LINE_KEY_ARRAY = { p_line_names: 1 };
+function lineKeysDeep(v, depth) {   // عند حدود الإرسال: نسخة محوّلة (copy-on-write) ولا mutation للكائن الأصلي؛ تُرجع المرجع نفسه إن لم يتغيّر شيء
+  if (!LINE_OFFICIAL_ENABLED || v == null || typeof v !== 'object' || (depth || 0) > 8) return v; depth = (depth || 0) + 1;
+  if (Array.isArray(v)) { let out = null; for (let i = 0; i < v.length; i++) { const x = v[i]; if (x && typeof x === 'object') { const y = lineKeysDeep(x, depth); if (y !== x) { if (!out) out = v.slice(); out[i] = y; } } } return out || v; }
+  const pr = Object.getPrototypeOf(v); if (pr !== Object.prototype && pr !== null) return v;
+  let out = null; const set = (k, y) => { if (!out) out = Object.assign({}, v); out[k] = y; };
+  if (typeof v.c === 'string' && _LINE_KEY_SCALAR[v.c] && 'v' in v) { if (typeof v.v === 'string') { const y = lineKeyOf(v.v); if (y !== v.v) set('v', y); } else if (Array.isArray(v.v)) { const m = v.v.map(x => typeof x === 'string' ? lineKeyOf(x) : x); if (m.some((x, i) => x !== v.v[i])) set('v', m); } }
+  for (const k of Object.keys(v)) { const x = v[k];
+    if (typeof x === 'string') { if (_LINE_KEY_SCALAR[k]) { const y = lineKeyOf(x); if (y !== x) set(k, y); } }
+    else if (Array.isArray(x) && _LINE_KEY_ARRAY[k]) { const m = x.map(e => typeof e === 'string' ? lineKeyOf(e) : e); if (m.some((e, i) => e !== x[i])) set(k, m); }
+    else if (x && typeof x === 'object') { const y = lineKeysDeep(x, depth); if (y !== x) set(k, y); } }
+  return out || v;
+}
+// ---- طبقة العرض في DOM: تستبدل المفتاح القديم (النص الكامل بحدود الاسم) بالرسمي في العقد النصية والسمات (title/placeholder/aria-label/alt) و«label» عناصر option/optgroup (value وtextContent للخيار يبقيان المفتاح القديم).
+// تستثني: textarea/input/select/script/style، [contenteditable]، وأي عنصر داخل [data-line-raw] (وثائق تاريخية محفوظة تُعرض كما حُفظت: مذكرات، أرشيف استمارات، نصوص حرّة).
+const _LN_SKIP_TAG = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, INPUT: 1, NOSCRIPT: 1 };
+function _lnSkipEl(el) { for (let e = el; e && e.nodeType === 1; e = e.parentElement) { if (_LN_SKIP_TAG[e.tagName] || e.isContentEditable || (e.hasAttribute && (e.hasAttribute('data-line-raw') || e.hasAttribute('contenteditable')))) return true; } return false; }
+function _lnText(n) { const pn = n.parentNode; if (pn && pn.nodeName === 'OPTION') { _lnEl(pn); return; }   // خيارات القوائم: نص الخيار وvalue يبقيان المفتاح القديم، والاسم الرسمي في label فقط
+  const t = n.nodeValue; if (t && (t.indexOf('نعمانية') >= 0 || t.indexOf('الاحدب') >= 0)) { const r = lineDisplayText(t); if (r !== t) n.nodeValue = r; } }
+function _lnEl(el) {
+  if (el.nodeType !== 1 || _lnSkipEl(el)) return;
+  const tn = el.tagName;
+  if (tn === 'OPTION' || tn === 'OPTGROUP') {
+    const base = tn === 'OPTION' ? el.textContent : (el.getAttribute('label') || ''), r = lineDisplayText(base);
+    if (r !== base) { if (tn === 'OPTION') { if (el.getAttribute('label') !== r) el.label = r; el.__lnLab = 1; } else if (el.getAttribute('label') !== r) el.setAttribute('label', r); } else if (tn === 'OPTION' && el.__lnLab) { el.removeAttribute('label'); el.__lnLab = 0; }
+  } else { for (const a of ['title', 'placeholder', 'aria-label', 'alt']) { const v = el.getAttribute(a); if (v) { const r = lineDisplayText(v); if (r !== v) el.setAttribute(a, r); } } }
+}
+function lineNamesApply(root) {
+  if (!LINE_OFFICIAL_ENABLED || !root) return;
+  try {
+    if (root.nodeType === 3) { if (!_lnSkipEl(root.parentElement)) _lnText(root); return; }
+    if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
+    const doc = root.ownerDocument || root; if (root.nodeType === 1) { if (_lnSkipEl(root)) return; _lnEl(root); }
+    const tw = doc.createTreeWalker(root, 1 | 4, { acceptNode: n => (n.nodeType === 1 && (_LN_SKIP_TAG[n.tagName] || n.hasAttribute('data-line-raw') || n.hasAttribute('contenteditable'))) ? 2 : 1 });
+    for (let n = tw.nextNode(); n; n = tw.nextNode()) { if (n.nodeType === 3) _lnText(n); else _lnEl(n); }
+  } catch (e) { console.warn('[tower-app] lineNamesApply', e); }
+}
+function lineNamesAttach(doc) {   // يُستدعى للوثيقة الرئيسية وللإطارات/النوافذ المولَّدة (طباعة/تصدير) — مرة واحدة لكل وثيقة
+  try {
+    doc = doc || document; if (doc.__lnObs || !LINE_OFFICIAL_ENABLED || !doc.documentElement) return;
+    const q = new Set(); let sched = false; const flush = () => { sched = false; const a = Array.from(q); q.clear(); a.forEach(n => lineNamesApply(n)); };
+    const obs = new (doc.defaultView || window).MutationObserver(ms => { for (const m of ms) { if (m.type === 'childList') m.addedNodes.forEach(n => q.add(n)); else if (m.type === 'characterData') q.add(m.target); else if (m.type === 'attributes') q.add(m.target); } if (!sched && q.size) { sched = true; Promise.resolve().then(flush); } });
+    obs.observe(doc.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label', 'alt', 'label'] });
+    doc.__lnObs = obs; lineNamesApply(doc.documentElement); if (doc.title) { const t = lineDisplayText(doc.title); if (t !== doc.title) doc.title = t; }
+  } catch (e) { console.warn('[tower-app] lineNamesAttach', e); }
+}
 function lineVoltageByName(lineName) {
   const v = LINE_VOLTAGE[lineName]; if (v) return Number(v);
   const m = /(400|132)\s*ك\.ف\s*$/.exec(String(lineName || '')); return m ? Number(m[1]) : null;
@@ -1802,7 +1883,7 @@ function loadExportLib(localSrc, cdnSrc, isReady, onDone, onFail) {
     script.src = src;
     const bad = () => { script.remove(); if (!isCdn) attach(cdnSrc, true); else onFail(); };
     // نجاح التحميل لا يكفي: لو وصلت صفحة غير سكربت (واي فاي مقيِّد) أو ملف ناقص يُنفَّذ بخطأ ولا يظهر الكائن العام، فنعدّه فشلاً ونرجع إلى CDN
-    script.onload = () => { if (isReady()) onDone(); else bad(); };
+    script.onload = () => { if (isReady()) { onDone(); } else bad(); };
     script.onerror = bad;
     document.head.appendChild(script);
   };
@@ -2082,6 +2163,33 @@ async function openDailyReportFeature() {
   showDailyReportHome();
 }
 
+// N25R56 PLAN-01: المنهاج السنوي — تحميل كسول لـ annual-plan.js (نفس نمط ensureDailyReportLoaded). الملف ضمن CRITICAL_ASSETS؛ لا يُنفَّذ إلا عند أول دخول.
+let _annualPlanLoaded = false, _annualPlanLoadPromise = null;
+function ensureAnnualPlanLoaded() {
+  if (_annualPlanLoaded && window.AnnualPlan) return Promise.resolve();
+  if (_annualPlanLoadPromise) return _annualPlanLoadPromise;
+  _annualPlanLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = './annual-plan.js';
+    script.onload = () => { _annualPlanLoaded = true; resolve(); };
+    script.onerror = () => { _annualPlanLoadPromise = null; script.remove(); reject(new Error('annual-plan')); };
+    document.head.appendChild(script);
+  });
+  return _annualPlanLoadPromise;
+}
+async function openAnnualPlanFeature() {
+  if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'supervisor')) { showToast('⚠️ المنهاج السنوي للمدير والمشرف', 'error'); return; }
+  const navigationRequestId = pageNavigationRequestSeq;
+  try { await ensureAnnualPlanLoaded(); } catch (e) {
+    if (navigationRequestId !== pageNavigationRequestSeq) return;
+    showToast('❌ تعذر تحميل المنهاج السنوي، تأكد من الاتصال وحاول مرة ثانية', 'error');
+    return;
+  }
+  if (navigationRequestId !== pageNavigationRequestSeq) return;
+  showPage('annualPlan');
+  window.AnnualPlan.open();
+}
+
 // تحميل كسول لملف inventory.js: نفس مبدأ ensureDailyReportLoaded أعلاه بالضبط — لا يُحمَّل ولا يُنفَّذ
 // إلا عند أول دخول فعلي لصفحة المخزن. الملف نفسه يبقى ضمن CRITICAL_ASSETS بعامل الخدمة (متاح Offline
 // من أول تثبيت) — هذا المحمّل بس يتحكم بتوقيت تنفيذه داخل صفحة التطبيق.
@@ -2229,6 +2337,7 @@ function dataApiStatus(code, http) {
 }
 
 async function dataApiFetch(q, method, options) {
+  try { if (q && q.filters) q = Object.assign({}, q, { filters: lineKeysDeep(q.filters) }); if (options && typeof options.body === 'string' && options.body.indexOf('"line') >= 0 && (options.body.indexOf('نعمانية') >= 0 || options.body.indexOf('الاحدب') >= 0)) { const pb = JSON.parse(options.body), nb = lineKeysDeep(pb); if (nb !== pb) options = Object.assign({}, options, { body: JSON.stringify(nb) }); } } catch (e) {}   // N25R56 Plan2b: الاسم الرسمي لا يُرسَل أبداً — يُردّ للمفتاح القديم
   if (q.bad) return dataApiResponse(400, { code: 'bad_request', message: 'bad_request' });
   const prefer = String((options.headers && (options.headers.Prefer || options.headers.prefer)) || '');
   let name, args, mutating = false, wantRows = false;
@@ -2741,7 +2850,8 @@ function csPurgeUserData(options) {
   _csCards.clear(); _csCardLines.clear(); _csCardRequests.clear(); csSnapPurgeAll();
   try { if (typeof depIndexReset === 'function') depIndexReset(); } catch (e) {}   // v335-C6r9: the departures index belongs to the account that read it
   try { if (typeof depxPurge === 'function') depxPurge(); } catch (e) {}   // v335-C6r10: ملف PDF الجاهز وعملية التصدير الجارية تخصّ الحساب الذي أنشأها
-  try { if (window.PeriodStats && typeof window.PeriodStats.purge === 'function') window.PeriodStats.purge(); } catch (e) {}   // v335-C6r17 (N22): نتائج الإحصائيات تخصّ الحساب الذي قرأها
+  try { if (window.PeriodStats && typeof window.PeriodStats.purge === 'function') window.PeriodStats.purge(); } catch (e) {}
+  try { if (window.AnnualPlan && typeof window.AnnualPlan.purge === 'function') window.AnnualPlan.purge(); else localStorage.removeItem('annual_plan_cache_v1'); } catch (e) {}   // N25R56: المنهاج السنوي وكاشه يخصّان الحساب الذي قرأه   // v335-C6r17 (N22): نتائج الإحصائيات تخصّ الحساب الذي قرأها
   try { csDirPurge(); } catch (e) {}   // N25-R5(r2): دليل الأبراج المخزَّن يخص الحساب الذي قرأه
   try { localStorage.removeItem('active_thermal_sessions'); if (typeof thermalResetTransient === 'function') thermalResetTransient(); } catch (e) {}   // N25-R14a: اختيار/إعادة محاولة/جلسات الكشف الحراري المؤقتة تخص الحساب؛ الطوابير الدائمة لا تُمسّ
   try { if (!(options && options.keepLineConfig)) lineCfgPurge(); } catch (e) {}   // N25-R14: نسخة الخطوط/الأبراج/الإعدادات المحفوظة تخص الحساب الذي قرأها
@@ -3270,6 +3380,7 @@ function csProvenanceText(line, tower) {
 
 // ---- نداء RPC موثّق (يُحقَن الرمز) مع معالجة فقدان الجلسة؛ لعمليات الحسابات والمصادقة بعد الدخول ----
 async function csCall(name, args, opt) {
+  try { if (args) args = lineKeysDeep(args); } catch (e) {}   // N25R56 Plan2b: الاسم الرسمي ⇒ المفتاح القديم عند الحدّ
   if (!CS_AUTH.token) return { ok: false, code: 'invalid_session' };
   const gen = _csAuthGen, tok = CS_AUTH.token;
   const r = await csRpc(name, Object.assign({ p_token: tok }, args || {}), opt);
@@ -3673,6 +3784,7 @@ const QUEUE_KEY = 'tower_queue';
 // INIT
 // ========================
 document.addEventListener('DOMContentLoaded', () => {
+  try { lineNamesAttach(document); } catch (e) {}
   document.getElementById('f_inspection_date').value = new Date().toISOString().split('T')[0];
   window.addEventListener('online', () => { updateStatus(true); syncAllQueues(); try { homeSyncPublished(true); } catch (e) {} try { sessionRenewSoon(); } catch (e) {} });
   window.addEventListener('offline', () => updateStatus(false));
@@ -3938,6 +4050,7 @@ const HOME_CATALOG = [
   { id: 'stats_roster', sec: 'stats', name: 'كادر القسم', sub: 'للمدير والمشرف', icon: '👥', avail: _roleIn('admin', 'supervisor'), open: _statOpen('roster') },
   { id: 'forms', sec: 'forms', name: 'الاستمارات', sub: 'التقرير والمذكرة والواجب', icon: '📑', avail: _notTech, open: () => { showPage('forms'); showFormsHome(); } },
   { id: 'daily_report', sec: 'forms', name: 'التقرير اليومي', sub: 'الموقف اليومي للخطوط', icon: '📅', legacy: 'homeDailyReportCard', avail: _roleIn('admin', 'supervisor'), open: () => openDailyReportFeature() },
+  { id: 'annual_plan', sec: 'forms', name: 'المنهاج السنوي', sub: 'خطة الكشف والصيانة وتقدّم الإنجاز', icon: '🗓️', avail: _roleIn('admin', 'supervisor'), open: () => openAnnualPlanFeature() },
   { id: 'memo', sec: 'forms', name: 'مذكرة', sub: 'مذكرة رسمية', icon: '📝', avail: _notTech, open: () => openMemoFeature() },
   { id: 'work_orders', sec: 'forms', name: 'أوراق الواجب', sub: 'تسجيل وأرشيف واجبات الفرق', icon: '📋', avail: _notTech, open: () => openWorkOrdersFeature() },
   { id: 'pending', sec: 'other', name: 'المعلّقة', sub: 'بانتظار الرفع', icon: '⏳', legacy: 'homePendingCard', avail: _any, open: () => { showPage('pendingSync'); renderPendingSyncPage(); } },
@@ -4130,6 +4243,8 @@ function applyRolePermissions() {
   if (dailyReportCard) dailyReportCard.style.display = isAdminOrSupervisor ? '' : 'none';
   const formsDailyReportCard = document.getElementById('formsDailyReportCard');
   if (formsDailyReportCard) formsDailyReportCard.style.display = isAdminOrSupervisor ? '' : 'none';
+  const formsAnnualPlanCard = document.getElementById('formsAnnualPlanCard');
+  if (formsAnnualPlanCard) formsAnnualPlanCard.style.display = isAdminOrSupervisor ? '' : 'none';
   // تصدير التقارير (Excel/PDF): للمدير والمشرف فقط
   const recordsExportBtn = document.getElementById('recordsExportBtn');
   if (recordsExportBtn) recordsExportBtn.style.display = isAdminOrSupervisor ? '' : 'none';
@@ -4153,7 +4268,7 @@ function applyRolePermissions() {
 // ========================
 // NAVIGATION
 // ========================
-const OPERATION_PAGES = ['settings','account','homeCustom','form','records','departures','pendingSync','thermal','lines','inventory','admin','staffStats','dailyReport','forms','memo','backup','recordsHub','workOrders','gpsx'];
+const OPERATION_PAGES = ['settings','account','homeCustom','form','records','departures','pendingSync','thermal','lines','inventory','admin','staffStats','dailyReport','annualPlan','forms','memo','backup','recordsHub','workOrders','gpsx'];
 
 let pageStack = [];
 
@@ -4962,7 +5077,7 @@ function renderTowersGridFromCache(lineName) {
   currentGridLine = lineName;
   grid.dataset.line = lineName;   // N03-B: النقر مفوَّض (بدل onclick لكل بلاطة) ويقرأ الخط من هنا
   section.style.display = '';
-  titleEl.textContent = '🗼 أبراج خط: ' + lineName;
+  titleEl.textContent = '🗼 أبراج خط: ' + lineOfficialName(lineName);
   try {
     const towers = getLineTowers(lineName); _gridTowerSig[lineName] = _towerListSig(towers);   // N25-R6s3
     const cardLine = _csCardLines.get(lineName);
@@ -5915,7 +6030,7 @@ function docqMatch(e, kind, ref) {
 
 function docqDescribe(e) {
   const p = e.payload || {};
-  const what = e.kind === 'memo' ? `${p.memo_date || ''} — ${p.subject || ''}${p.number_mode === 'manual' ? ' — العدد المطلوب ' + p.memo_number : ''}` : e.kind === 'thermal_form' ? `${p.line_name || ''} — ${p.inspection_date || ''}` : `${p.work_date || ''} — ${p.line_name || ''} — ${p.driver_name || ''}`;
+  const what = e.kind === 'memo' ? `${p.memo_date || ''} — ${p.subject || ''}${p.number_mode === 'manual' ? ' — العدد المطلوب ' + p.memo_number : ''}` : e.kind === 'thermal_form' ? `${lineOfficialName(p.line_name || '')} — ${p.inspection_date || ''}` : `${p.work_date || ''} — ${lineOfficialName(p.line_name || '')} — ${p.driver_name || ''}`;
   return `${DOCQ_KINDS[e.kind] ? DOCQ_KINDS[e.kind].label : e.kind} (${e.action === 'create' ? 'جديد' : 'تعديل'}): ${what}`;
 }
 
@@ -8280,7 +8395,7 @@ function filterRecords() {
 
   filteredRecords = records.filter(r => {
     const matchesSearch = (r.tower_number||'').toString().includes(q) ||
-      (r.line_name||'').toLowerCase().includes(q) ||
+      (r.line_name||'').toLowerCase().includes(q) || lineSearchText(r.line_name).toLowerCase().includes(q) ||
       (r.inspection_date||'').includes(q) ||
       (r.created_by_name||'').toLowerCase().includes(q);
     const matchesLine = !lineFilter || r.line_name === lineFilter;
@@ -8456,7 +8571,7 @@ function getInsulatorPhaseExportText(r, phase, circuitNum) {
 
 // تعريف موحّد لأعمدة تصدير Excel — المصدر الوحيد لبناء القائمة وبناء الملف معاً
 const EXPORT_COLUMNS = [
-  { label: 'اسم الخط',                get: r => r.line_name },
+  { label: 'اسم الخط',                get: r => lineOfficialName(r.line_name) },
   { label: 'تاريخ الكشف',             get: r => r.inspection_date },
   { label: 'رقم البرج',               get: r => r.tower_number },
   { label: 'نوع البرج',               get: r => r.tower_type },
@@ -8659,7 +8774,7 @@ async function buildTreatLogRecordCanvas(t, opts) {
   };
   const units = [];
   if (seq != null) units.push(...textUnits(wrapWith(FONT_H, 'عملية رقم ' + seq), FONT_H, '#2E4057', LH_HEAD));
-  units.push(...textUnits(wrapWith(FONT_H, `الخط: ${m.line || '-'}   |   برج: ${m.tower || '-'}`), FONT_H, '#1A2A46', LH_HEAD));
+  units.push(...textUnits(wrapWith(FONT_H, `الخط: ${lineOfficialName(m.line) || '-'}   |   برج: ${m.tower || '-'}`), FONT_H, '#1A2A46', LH_HEAD));
   units.push(...textUnits(wrapWith(FONT_H, `التاريخ: ${m.date || '-'}   |   المعالج: ${m.by || '-'}`), FONT_H, '#1A2A46', LH_HEAD));
   if (t._idNote) units.push(...textUnits(wrapWith(FONT_T, 'هوية البرج: ' + t._idNote), FONT_T, '#7B341E', LH));   // N25-R5
   units.push({ kind: 'sep', h: SEP_H });

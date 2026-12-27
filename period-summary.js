@@ -174,7 +174,7 @@ function periodDrawCardPart(e, wrapped, cont) {
   ctx.direction = 'rtl'; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
   let y = PAD + 10;
   ctx.fillStyle = '#1A2A46'; ctx.font = 'bold 14px Tahoma, Arial, sans-serif';
-  ctx.fillText(`الخط: ${e.line_name}${cont ? ' (تابع)' : ''}`, W - PAD, y);
+  ctx.fillText(`الخط: ${lineOfficialName(e.line_name)}${cont ? ' (تابع)' : ''}`, W - PAD, y);
   y += 16;
   ctx.strokeStyle = '#E2E8F0'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(W - PAD, y); ctx.stroke();

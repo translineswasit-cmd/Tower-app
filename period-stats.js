@@ -686,7 +686,7 @@ ${iss.telegrams_ok === false ? '<div class="ps-note"><b>تعذّر قراءة ا
       case 'emg_records':
         return `<div class="ps-card"><div class="top"><span>${r.type ? esc(r.type) : '<i style="color:#718096">بلا نوع مسجّل</i>'}</span><span class="ps-pill" style="--c:${r.status === 'تمت المعالجة' ? '#2F855A' : '#C05621'}">${esc(r.status || '—')}</span></div><div class="mut">${esc(r.line || 'خط غير محدد')}${r.tower ? ' · برج ' + esc(r.tower) : ''}</div>${psNoteHtml(r)}<div class="mut">بُلِّغ: ${esc(dateStr(r.reported))}${r.resolved ? ' · عولج: ' + esc(dateStr(r.resolved)) : ''}${r.by ? ' · ' + esc(r.by) : ''}</div>${r.details ? `<div class="mut" style="color:#4A5568">${esc(r.details)}</div>` : ''}</div>`;
       case 'wo_records':
-        return `<div class="ps-card"><div class="top"><span>${esc(r.work_type || 'بلا بيان')}</span><span style="font-weight:600;color:#718096">${esc(dateStr(r.date))}</span></div><div class="mut">${esc(r.line || '—')} · أمر عمل صادر</div></div>`;
+        return `<div class="ps-card"><div class="top"><span>${esc(r.work_type || 'بلا بيان')}</span><span style="font-weight:600;color:#718096">${esc(dateStr(r.date))}</span></div><div class="mut">${esc(lineOfficialName(r.line) || '—')} · أمر عمل صادر</div></div>`;
       case 'tg_records':
         return `<div class="ps-card"><div class="top"><span>${esc(r.status || 'بلا حالة')}</span><span style="font-weight:600;color:#718096">${esc(dateStr(r.date))}</span></div><div class="mut">${esc(r.line || '—')}${r.work_type ? ' · ' + esc(r.work_type) : ''}${r.work_order_no ? ' · أمر ' + esc(r.work_order_no) : ''} · برقية صادرة</div></div>`;
     }

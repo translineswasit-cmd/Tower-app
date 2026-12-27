@@ -192,7 +192,7 @@ async function loadOfficialFormData() {
 
     if (!data.length) showToast('ℹ️ هذا الخط لم يُكشف بهذا التاريخ، الأبراج كلها معبّاة تقديريًا — أدخل حرارة الجو يدويًا لو رغبت', 'error');
     editingOfficialFormId = null;
-    document.getElementById('tf_h_line').value = line;
+    ofSetHLine(line);
     document.getElementById('tf_h_wire').value = getWireTypeForLine(line);
     document.getElementById('tf_h_date').value = date;
     document.getElementById('tf_h_time').value = '';
@@ -206,7 +206,7 @@ async function loadOfficialFormData() {
     officialFormRows = towers.map(num => ({ tower_number: num, distance: '', t: '', s: '', r: '', load_mw: '', ambient: '', notes: '', inspected: false }));
     padOfficialFormRowsToMinimum();
     editingOfficialFormId = null;
-    document.getElementById('tf_h_line').value = line;
+    ofSetHLine(line);
     document.getElementById('tf_h_wire').value = getWireTypeForLine(line);
     document.getElementById('tf_h_date').value = date;
     document.getElementById('tf_h_time').value = '';
@@ -265,9 +265,12 @@ function placeOfficialFormStampLive() {
     img.style.visibility = 'visible';
   } catch (e) { console.warn('[tower-app] فشل تموضع ختم الاستمارة (شاشة التعبئة المباشرة)', e); }
 }
+// N25R56 Plan2b: خانة الخط في الاستمارة تعرض الاسم الرسمي، والمفتاح الحقيقي في data-key (يُقرأ منه عند الحفظ والمطابقة)
+function ofSetHLine(k) { const el = document.getElementById('tf_h_line'); if (!el) return; el.dataset.key = k == null ? '' : String(k); el.value = lineOfficialName(el.dataset.key); }
+function ofGetHLine() { const el = document.getElementById('tf_h_line'); if (!el) return ''; return el.dataset.key != null && el.dataset.key !== '' ? el.dataset.key : lineKeyOf(el.value); }
 function ofSrcTag(idx, row, key) { const k = ofSrcKey(row, key); return `<div id="of_src_${idx}_${key}" class="of-src" data-src="${k || ''}" style="font-size:0.62rem;line-height:1.1;color:${k ? OF_SRC[k].c : '#718096'}">${k ? OF_SRC[k].w : ''}</div>`; }
 function ofIdNote(row) {   // معلومة فقط (لا تغيّر القيم): هل ما زال رقم الصف هو رقم هوية القياس المحفوظ؟
-  try { if (!row || !row.tower_id) return ''; const ln = (document.getElementById('tf_h_line') || {}).value; const n = (ln && csIdentState(ln) === 'map') ? csRowNote({ tower_id: row.tower_id, tower_number: row.tower_number, line_name: ln }, ln) : ''; return n ? '<div class="of-idnote" style="font-size:0.62rem;color:#7B341E">' + String(n).replace(/</g, '&lt;') + '</div>' : ''; } catch (e) { return ''; }
+  try { if (!row || !row.tower_id) return ''; const ln = ofGetHLine(); const n = (ln && csIdentState(ln) === 'map') ? csRowNote({ tower_id: row.tower_id, tower_number: row.tower_number, line_name: ln }, ln) : ''; return n ? '<div class="of-idnote" style="font-size:0.62rem;color:#7B341E">' + String(n).replace(/</g, '&lt;') + '</div>' : ''; } catch (e) { return ''; }
 }
 function renderOfficialFormTable() {
   placeOfficialFormStampLive();
@@ -331,7 +334,7 @@ function setOfficialFormStatus(html) { const el = document.getElementById('offic
 async function saveOfficialForm() {
   if (!officialFormRows.length) { showToast('⚠️ لا توجد أبراج لحفظها', 'error'); return; }
   const payload = {
-    line_name: document.getElementById('tf_h_line').value,
+    line_name: ofGetHLine(),
     wire_type: document.getElementById('tf_h_wire').value,
     inspection_date: document.getElementById('tf_h_date').value,
     inspection_time: document.getElementById('tf_h_time').value,
@@ -362,13 +365,13 @@ function openOfficialFormRecordInEditor(f, pend, source) {
   padOfficialFormRowsToMinimum();
   document.getElementById('tf_line_name').value = f.line_name;
   document.getElementById('tf_date').value = f.inspection_date;
-  document.getElementById('tf_h_line').value = f.line_name;
+  ofSetHLine(f.line_name);
   document.getElementById('tf_h_wire').value = f.wire_type || '';
   document.getElementById('tf_h_date').value = f.inspection_date;
   document.getElementById('tf_h_time').value = f.inspection_time || '';
   editingOfficialFormId = (pend && pend.action === 'create') ? docqLocalId(pend.client_uuid) : f.id; // showThermalOfficialFormNew يصفّرها، نعيد ضبطها بعده
   renderOfficialFormTable();
-  { const _ref = editingOfficialFormId, _ln = f.line_name; try { csDirLoad(_ln, 15000).then(() => { if (editingOfficialFormId === _ref && document.getElementById('tf_h_line').value === _ln) renderOfficialFormTable(); }); } catch (e) {} }   // N25-R24: ملاحظة «رقمه الحالي» بعد وصول الدليل فقط؛ القيم والأرقام كما حُفظت (الصفوف في الذاكرة لا تُلمس)
+  { const _ref = editingOfficialFormId, _ln = f.line_name; try { csDirLoad(_ln, 15000).then(() => { if (editingOfficialFormId === _ref && ofGetHLine() === _ln) renderOfficialFormTable(); }); } catch (e) {} }   // N25-R24: ملاحظة «رقمه الحالي» بعد وصول الدليل فقط؛ القيم والأرقام كما حُفظت (الصفوف في الذاكرة لا تُلمس)
   document.getElementById('officialFormEditArea').style.display = 'block';
   setOfficialFormStatus(source === 'cache' ? '<span style="color:#7B5B00;font-weight:700">⚠️ نسخة محلية قديمة من ذاكرة الجهاز (لم تُقرأ من الخادم الآن)</span>' : (source === 'server' ? '<span style="color:#1e8449;font-weight:700">✅ مؤكَّدة بالخادم</span>' : docqStatusHTML(source === 'rejected' ? 'rejected' : 'pending', pend && pend.rejected && pend.rejected.code)));
   showToast('📂 تم تحميل الاستمارة، تكدر تعدّلها');

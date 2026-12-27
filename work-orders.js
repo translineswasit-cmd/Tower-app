@@ -296,7 +296,7 @@ function renderWoSearchResults() {
     onOpen: (id, wo) => woPreview(wo),
     card: wo => { const allMembers = woMembers(wo); return `<div>
       <div class="dep-card-header">
-        <div class="dep-card-title">📅 ${wo.work_date} — ${wo.line_name||'-'}</div>
+        <div class="dep-card-title">📅 ${wo.work_date} — ${lineOfficialName(wo.line_name)||'-'}</div>
         <div class="dep-card-meta">${wo.work_type ? '🔧 '+wo.work_type : ''}</div>
       </div>
       <p style="font-size:0.82rem;margin-top:6px">🚗 السائق: ${wo.driver_name||'-'} ${wo.driver_car ? '('+wo.driver_car+')' : ''}</p>
@@ -311,7 +311,7 @@ function renderWoSearchResults() {
 function woPreview(wo) {
   if (!wo || !window.ArcUI) return;
   const e = ArcUI.esc, mem = [...(Array.isArray(wo.team_members) ? wo.team_members : []), ...(Array.isArray(wo.shared_members) ? wo.shared_members.map(m => `${m.name} (${m.department})`) : [])];
-  const pv = ArcUI.openPreview({ title: 'معاينة للقراءة فقط — ' + (wo.work_date || '') + ' — ' + (wo.line_name || ''), onClose: () => { try { ArcUI.invalidate(); } catch (x) {} }, buttons: [] });
+  const pv = ArcUI.openPreview({ raw: true, title: 'معاينة للقراءة فقط — ' + (wo.work_date || '') + ' — ' + (wo.line_name || ''), onClose: () => { try { ArcUI.invalidate(); } catch (x) {} }, buttons: [] });
   pv.setBody('<div class="pv-card"><h4>🚗 ' + e(wo.line_name || '-') + '</h4><div class="pv-kv"><span>📅 ' + e(wo.work_date || '—') + '</span><span>🔧 ' + e(wo.work_type || '—') + '</span><span>السائق: ' + e(wo.driver_name || '—') + (wo.driver_car ? ' (' + e(wo.driver_car) + ')' : '') + '</span></div>' +
     '<div class="pv-txt"><b>الأفراد (' + mem.length + '):</b> ' + e(mem.join('، ') || '—') + '</div></div>');
 }
@@ -368,11 +368,11 @@ async function buildWorkOrderCardsCanvases(wo, cardW, maxCardH) {
       ctx.fillText(`📅 ${wo.work_date||'-'}`, marginX, y);
       y += 20;
       ctx.textAlign = 'right'; ctx.font = '12px Tahoma, Arial, sans-serif'; ctx.fillStyle = '#2D3748';
-      ctx.fillText(`⚡ الخط: ${wo.line_name||'-'}${wo.work_type ? '   |   🔧 نوع العمل: '+wo.work_type : ''}`, cardW - marginX, y);
+      ctx.fillText(`⚡ الخط: ${lineOfficialName(wo.line_name)||'-'}${wo.work_type ? '   |   🔧 نوع العمل: '+wo.work_type : ''}`, cardW - marginX, y);
       y += 26;
     } else {
       ctx.textAlign = 'center'; ctx.fillStyle = '#1A2A46'; ctx.font = 'bold 11.5px Tahoma, Arial, sans-serif';
-      ctx.fillText(`تكملة — ${wo.work_date||'-'} — ${wo.line_name||'-'}`, cardW/2, y);
+      ctx.fillText(`تكملة — ${wo.work_date||'-'} — ${lineOfficialName(wo.line_name)||'-'}`, cardW/2, y);
       y += 20;
     }
 

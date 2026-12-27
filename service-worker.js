@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tower-app-v335-C6r132-N25R55archive3a4';
+const CACHE_NAME = 'tower-app-v335-C6r137-N25R56plan2b1';
 // N23: خطوط المذكرة في كاش مستقل غير مرتبط برقم الإصدار (≈1.9MB): لا تُعاد تنزيلها مع كل إصدار، وتُخزَّن عند أول استخدام للمذكرة (دون إبطاء بدء التطبيق).
 const FONT_CACHE = 'tower-memo-fonts-v2';
 // N25R53b: مكتبة Word المثبّتة للمذكرة في كاش مستقل يبقى عبر التحديثات؛ تُنقل إليه نسخ الإصدارات السابقة (من tower-memo-fonts-v1/v2) قبل حذف القديم
@@ -101,6 +101,7 @@ const CRITICAL_ASSETS = [
   './memo-editor.js',
   './period-summary.js',
   './daily-report.js',
+  './annual-plan.js',   // N25R56: المنهاج السنوي (يُنفَّذ عند أول دخول فقط)
   './archive-ui.js',   // N25R55: واجهة الأرشيف الموحّدة (تُنفَّذ عند أول عرض أرشيف فقط)
   './inventory.js',
   './records-reports.js',

@@ -2,6 +2,7 @@
 // DAILY REPORT (الموقف اليومي للخطوط)
 // ========================
 let dailyReportRows = [];
+let _drPlanSeq = 0, _drPlanItems = [];   // N25R56
 let editingDailyReportId = null;
 let dailyReportTabRequestSeq = 0;
 
@@ -23,6 +24,7 @@ function resetDailyReportForm() {
   document.getElementById('dailyReportActions').style.display = 'none';
   document.getElementById('dailyReportSaveBar').style.display = 'none';
   dailyReportRows = [];
+  _drPlanSeq++; _drPlanItems = []; { const pb = document.getElementById('drPlanSuggest'); if (pb) pb.innerHTML = ''; }   // N25R56
 }
 
 let _drReturn = null;   // N25R55: لقطة موضع الأرشيف عند فتح التعديل الصريح (تُستهلك مرة واحدة عند العودة)
@@ -97,6 +99,7 @@ async function previewDailyReportFromArchive(id) {
   const ok = ArcUI.guard(), body = document.getElementById('drArchiveBody');
   const snap = ArcUI.snapshot(body); let rep = null;
   const pv = ArcUI.openPreview({
+    raw: true,   /* Plan2b1: النسخة المؤرشفة كما حُفظت */
     title: '⏳ جاري تحميل التقرير…', onClose: () => { try { ArcUI.invalidate(); } catch (e) {} },
     buttons: [
       { id: 'xl', label: '📥 تنزيل Excel', disabled: true, fn: () => exportDailyReportSnapshot(rep, 'download') },
@@ -353,6 +356,7 @@ async function generateDailyReport() {
     });
 
     renderDailyReportRows();
+    try { drPlanSuggestRender(); } catch (e) {}   // N25R56: اقتراحات المنهاج حسب تاريخ التقرير
     populateAddLineSelect();
     document.getElementById('dailyReportActions').style.display = 'flex';
     document.getElementById('dailyReportSaveBar').style.display = 'flex';
@@ -364,6 +368,49 @@ async function generateDailyReport() {
     document.getElementById('dailyReportActions').style.display = 'none'; document.getElementById('dailyReportSaveBar').style.display = 'none';
     document.getElementById('dailyReportRowsWrap').innerHTML = '<div class="empty-state">❌ تعذر توليد التقرير (فشل تحميل بعض البيانات) — لم يُعتمد تقرير جزئي، أعد المحاولة</div>';
   }
+}
+
+
+// ---- N25R56 PLAN-01: «مقترحات المنهاج لهذا الشهر» — اقتراح فقط؛ لا يسجّل إنجازاً ولا يغيّر مسار الحفظ ولا يضيف حقولاً للتقرير ----
+function drPlanSuggestClear() { _drPlanSeq++; _drPlanItems = []; const b = document.getElementById('drPlanSuggest'); if (b) b.innerHTML = ''; }
+const DR_PLAN_WORK = { maintenance: '▰ صيانة', washing: '● غسل عوازل (يدوي)', visual: '▲ كشف بصري', fire_removal: '⬡ إزالة مسببات حرائق', thermal: '◇ كشف حراري' };
+async function drPlanSuggestRender() {
+  const box = document.getElementById('drPlanSuggest'); if (!box) return;
+  const date = (document.getElementById('dr_date') || {}).value, my = ++_drPlanSeq, uid0 = currentUser && currentUser.id;
+  box.innerHTML = ''; _drPlanItems = [];
+  if (!date || !drCanEdit() || typeof csCall !== 'function') return;
+  let r = null; try { r = await csCall('app_plan_daily_suggest', { p_report_date: date }); } catch (e) { r = null; }
+  if (my !== _drPlanSeq || !currentUser || currentUser.id !== uid0 || (document.getElementById('dr_date') || {}).value !== date) return;   // تاريخ/حساب تغيّر أثناء الطلب
+  const note = (t, c) => { box.innerHTML = '<div class="ap-info" style="font-size:.8rem;color:' + (c || '#718096') + '">' + t + '</div>'; };
+  if (!r || r.ok !== true) {   // N25R56 PLAN-02: فشل الاتصال/الخادم لا يُعرض كأنه «لا بنود»
+    if (r && (r.http === 404 || r.code === 'http_404' || r.code === 'PGRST202')) return;   // المنهاج غير مثبّت: لا بطاقة
+    if (r && (r.code === 'forbidden' || r.code === 'denied')) return;
+    note('🗓️ تعذّر جلب مقترحات المنهاج الآن (لا اتصال أو خطأ خادم) — التقرير يعمل كالمعتاد.', '#B7791F'); return;
+  }
+  if (r.state === 'no_plan') { note('🗓️ لا يوجد منهاج معتمد للتقرير اليومي لهذه السنة.'); return; }
+  if (r.healthy === false) { note('⚠️ تركيب المنهاج على الخادم غير سليم — لن تُسجَّل إنجازات تلقائياً، وأي تقرير يمس خطاً مربوطاً بالمنهاج سيُرفض حفظه (تبقى المسودة) حتى يُصلَح الخادم. التقارير غير المرتبطة بالمنهاج تُحفظ كالمعتاد. لا تُعرض مقترحات قابلة للإنجاز الآن.', '#C53030'); return; }   // Plan2a: التحذير يبقى ولا تستبدله بطاقة أخرى ولا يُعرض اقتراح كأنه سليم
+  if (r.state === 'none_planned') { note('🗓️ لا بنود مخطّطة لهذا الشهر في المنهاج المعتمد.'); return; }
+  if (r.state === 'all_done') { note('✅ أُنجزت كل بنود هذا الشهر في المنهاج المعتمد (' + (r.planned_n || 0) + ').', '#2F855A'); return; }
+  const items = (r.items || []); if (!items.length) { note('🗓️ لا بنود قابلة للاقتراح لهذا التاريخ.'); return; }
+  _drPlanItems = items;
+  const e = window.ArcUI && window.ArcUI.esc ? window.ArcUI.esc : (x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])));
+  const have = new Set(dailyReportRows.map(x => x.line_name));
+  box.innerHTML = '<details class="form-card" open style="padding:10px"><summary style="font-weight:800;cursor:pointer">🗓️ مقترحات المنهاج لهذا الشهر (' + items.length + ' متبقٍ)</summary><div style="font-size:.76rem;color:#718096;margin:6px 0">للتذكير فقط: الإضافة لا تسجّل إنجازاً. يُحتسب الإنجاز من التقرير المحفوظ فعلاً على الخادم، وبحسب تاريخ التقرير لا تاريخ الجهاز.</div>' +
+    items.map((it, i) => {
+      const lines = it.lines || [], note = it.map_status === 'ready' ? '' : (it.map_status === 'needs_rule' ? ' <small style="color:#B7791F">— دائرتان بلا قاعدة إنجاز: لا يُحتسب تلقائياً</small>' : it.map_status === 'needs_review' ? ' <small style="color:#B7791F">— الربط يحتاج مراجعة (الاسم تغيّر/غاب): لا يُحتسب تلقائياً</small>' : it.map_status === 'needs_ack' ? ' <small style="color:#B7791F">— اسم مجمّع بانتظار إقرار المالك: لا يُحتسب تلقائياً</small>' : ' <small style="color:#B7791F">— غير مربوط بخط في التطبيق: لا يُحتسب تلقائياً</small>');
+      const act = it.work === 'washing' ? '<small style="color:#718096">يُسجَّل من شاشة المنهاج</small>' : (lines.length ? lines.map((ln, j) => have.has(ln) ? '<small style="color:#718096">✔ الخط بالتقرير</small>' : '<button class="btn btn-secondary" style="min-height:40px;margin:2px" onclick="drPlanAddLine(' + i + ',' + j + ')">➕ إضافة ' + e(ln) + '</button>').join('') : '');
+      return '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-top:1px solid #EDF2F7;padding:6px 0"><span style="flex:1 1 220px">' + e(it.display_name || it.source_label) + ' — <b>' + e(DR_PLAN_WORK[it.work] || it.work) + '</b>' + note + '</span>' + act + '</div>';
+    }).join('') + '</details>';
+}
+function drPlanAddLine(i, j) {
+  const it = _drPlanItems[i], ln = it && it.lines && it.lines[j]; if (!ln) return;
+  syncDailyReportRowsFromDOM();
+  if (dailyReportRows.some(r => r.line_name === ln)) { showToast('⚠️ الخط موجود بالتقرير بالفعل', 'error'); drPlanSuggestRender(); return; }
+  dailyReportRows.push(buildDailyReportRow(ln, null));   // بلا أي خانة منجزة: المستخدم يفعّل الخانة بعد إنجاز العمل
+  renderDailyReportRows();
+  document.getElementById('dailyReportActions').style.display = 'flex'; document.getElementById('dailyReportSaveBar').style.display = 'flex';
+  showToast('✅ أُضيف الخط — فعّل الخانة المناسبة بعد إنجاز العمل');
+  drPlanSuggestRender();
 }
 
 function buildWorkDetailsText(row) {
@@ -543,8 +590,9 @@ async function saveDailyReport() {
         method: 'PATCH',
         body: JSON.stringify({ report_date: date, rows: dailyReportRows, created_by: currentUser.full_name })
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) await drSaveFail(res);
       showToast('✅ تم تحديث التقرير المحفوظ');
+      try { drPlanSuggestRender(); } catch (e) {}   // N25R56 PLAN-02: تحديث الاقتراحات بعد حفظ ناجح مؤكَّد
       if (_drFromArchive) drReturnToArchive();      // N25R55: بعد حفظ تعديل فُتح من الأرشيف نعود لنفس الموضع
       return;
     }
@@ -559,9 +607,10 @@ async function saveDailyReport() {
         method: 'PATCH',
         body: JSON.stringify({ report_date: date, rows: dailyReportRows, created_by: currentUser.full_name })
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) await drSaveFail(res);
       editingDailyReportId = existing[0].id;
       showToast('✅ تم استبدال التقرير المحفوظ بنفس التاريخ');
+      try { drPlanSuggestRender(); } catch (e) {}   // N25R56 PLAN-02: تحديث الاقتراحات بعد حفظ ناجح مؤكَّد
       return;
     }
 
@@ -570,10 +619,13 @@ async function saveDailyReport() {
       headers:{'Prefer':'resolution=ignore-duplicates'},
       body: JSON.stringify({ report_date: date, rows: dailyReportRows, created_by: currentUser.full_name, client_uuid: genUUID() })
     });
-    if (!res.ok) throw new Error();
+    if (!res.ok) await drSaveFail(res);
     showToast('✅ تم حفظ وأرشفة التقرير اليومي');
-  } catch { showToast('❌ تعذر حفظ التقرير', 'error'); }
+    try { drPlanSuggestRender(); } catch (e) {}   // N25R56 PLAN-02: تحديث الاقتراحات بعد حفظ ناجح مؤكَّد
+  } catch (e) { showToast(e && e.pl090 ? '❌ لم يُحفظ التقرير: خادم المنهاج السنوي غير سليم التركيب فلا يمكن تسجيل الإنجاز بأمان. المسودة ما زالت أمامك — أبلغ المسؤول لإصلاح الخادم ثم أعد الحفظ' : e && e.pl089 ? '❌ لم يُحفظ التقرير: تعذّر تسجيل إنجاز المنهاج السنوي على الخادم، فأُلغي الحفظ كاملاً. المسودة ما زالت أمامك — أعد المحاولة، وإن تكرر أبلغ المسؤول' : '❌ تعذر حفظ التقرير', 'error'); }
 }
+// N25R56 PLAN-02: فشل حفظ مرتبط بتسجيل إنجاز المنهاج (state=PL089) ⇒ رسالة مفهومة؛ المسودة تبقى ولا يُعلن نجاح
+async function drSaveFail(res) { let st = null; try { const j = await res.clone().json(); st = j && j.state; } catch (e) {} const er = new Error('save_failed'); er.pl089 = (st === 'PL089'); er.pl090 = (st === 'PL090'); throw er; }
 
 async function buildDailyReportExcelFile(dateOverride, rowsOverride) {
   const date = dateOverride != null ? dateOverride : document.getElementById('dr_date').value;
@@ -650,7 +702,7 @@ async function buildDailyReportExcelFile(dateOverride, rowsOverride) {
     const row = ws.getRow(rowNum);
     row.height = 32;
     const values = [
-      i + 1, r.company, r.network, r.line_name, r.voltage, r.length, r.capacity, r.tension_towers,
+      i + 1, r.company, r.network, (rowsOverride ? r.line_name : lineOfficialName(r.line_name)), r.voltage,   /* Plan2b1: النسخة المؤرشفة تُصدَّر كما حُفظت؛ الجديدة بالاسم الرسمي في عمود الخط فقط */ r.length, r.capacity, r.tension_towers,
       r.visual ? '●' : '', r.thermal ? '●' : '', r.sched_no_outage ? '●' : '', r.sched_outage ? '●' : '',
       r.emergency_outage ? '●' : '', r.fire_removal ? '●' : '',
       r.visual_length || '', r.thermal_towers || '', r.thermal_load || '', r.work_details || '', r.notes || ''

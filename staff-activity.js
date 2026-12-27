@@ -43,32 +43,32 @@ async function fetchPeriodActivity(fromDate, toDate) {
 
   groupByEmpLineDate(insp, 'created_at').forEach(g => {
     const range = towerRangeLabel(g.towers);
-    ensure(g.name).push({ date: g.date, html: `📋 كشف بصري — خط ${g.line_name}${range ? ' — '+range : ''} — ${g.date}` });
+    ensure(g.name).push({ date: g.date, html: `📋 كشف بصري — خط ${lineOfficialName(g.line_name)}${range ? ' — '+range : ''} — ${g.date}` });
   });
   groupByEmpLineDate(therm, 'created_at').forEach(g => {
     const range = towerRangeLabel(g.towers);
-    ensure(g.name).push({ date: g.date, html: `<img src="icon-thermal.png" style="width:15px;height:15px;vertical-align:middle"> كشف حراري — خط ${g.line_name}${range ? ' — '+range : ''} — ${g.date}` });
+    ensure(g.name).push({ date: g.date, html: `<img src="icon-thermal.png" style="width:15px;height:15px;vertical-align:middle"> كشف حراري — خط ${lineOfficialName(g.line_name)}${range ? ' — '+range : ''} — ${g.date}` });
   });
   lineTherm.forEach(r => {
     if (!r.created_by_name) return;
     const date = (r.created_at||'').split('T')[0];
-    ensure(r.created_by_name).push({ date, html: `<img src="icon-thermal.png" style="width:15px;height:15px;vertical-align:middle"> كشف حراري (مدخل خط) — خط ${r.line_name}${r.station_side?' — '+r.station_side:''} — ${date}` });
+    ensure(r.created_by_name).push({ date, html: `<img src="icon-thermal.png" style="width:15px;height:15px;vertical-align:middle"> كشف حراري (مدخل خط) — خط ${lineOfficialName(r.line_name)}${r.station_side?' — '+r.station_side:''} — ${date}` });
   });
   treat.forEach(r => {
     if (!r.treated_by) return;
     let items = r.items_treated; if (typeof items === 'string') { try { items = JSON.parse(items); } catch { items = []; } }
     const labels = Array.isArray(items) ? items.map(it => it.label || it.key).join('، ') : '';
-    ensure(r.treated_by).push({ date: r.treatment_date, html: `🔧 معالجة — خط ${r.line_name} برج ${r.tower_number||'—'} (${labels}) — ${r.treatment_date}` });
+    ensure(r.treated_by).push({ date: r.treatment_date, html: `🔧 معالجة — خط ${lineOfficialName(r.line_name)} برج ${r.tower_number||'—'} (${labels}) — ${r.treatment_date}` });
   });
   emg.forEach(r => {
     const date = (r.created_at||'').split('T')[0];
-    if (r.created_by) ensure(r.created_by).push({ date, html: `🚨 مغادرة طارئة (تسجيل) — خط ${r.line_name} — ${r.departure_type||''} — ${date}` });
-    if (r.treated_by) ensure(r.treated_by).push({ date: r.treatment_date||date, html: `✅ مغادرة طارئة (معالجة) — خط ${r.line_name} — ${r.treatment_date||date}` });
+    if (r.created_by) ensure(r.created_by).push({ date, html: `🚨 مغادرة طارئة (تسجيل) — خط ${lineOfficialName(r.line_name)} — ${r.departure_type||''} — ${date}` });
+    if (r.treated_by) ensure(r.treated_by).push({ date: r.treatment_date||date, html: `✅ مغادرة طارئة (معالجة) — خط ${lineOfficialName(r.line_name)} — ${r.treatment_date||date}` });
   });
   tg.forEach(r => {
     if (!r.created_by) return;
     const date = (r.created_at||'').split('T')[0];
-    ensure(r.created_by).push({ date, html: `📨 برقية عمل — خط ${r.line_name} — الحالة: ${r.status||'—'} — ${date}` });
+    ensure(r.created_by).push({ date, html: `📨 برقية عمل — خط ${lineOfficialName(r.line_name)} — الحالة: ${r.status||'—'} — ${date}` });
   });
 
   Object.values(byEmp).forEach(list => list.sort((a,b) => (a.date||'').localeCompare(b.date||'')));

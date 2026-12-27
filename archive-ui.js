@@ -245,7 +245,7 @@
   /* spec: { title, buttons:[{id,label,cls,fn,disabled}], onClose } → { setBody(html|node), setTitle, btn(id), close, el } */
   ARC.openPreview = function (spec) {
     const old = document.getElementById('arcPv'); if (old) { ARC._pv = null; unmount(old); }
-    const ov = document.createElement('div'); ov.id = 'arcPv'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', spec.title || 'معاينة');
+    const ov = document.createElement('div'); ov.id = 'arcPv'; if (spec.raw) ov.setAttribute('data-line-raw', '');   /* N25R56 Plan2b: معاينة وثيقة أرشيفية = تُعرض كما حُفظت (المفتاح القديم) */ ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', spec.title || 'معاينة');
     const bar = document.createElement('div'); bar.className = 'pv-bar';
     const mk = (b) => { const x = document.createElement('button'); x.type = 'button'; x.textContent = b.label; if (b.cls) x.className = b.cls; x.disabled = !!b.disabled; x.dataset.btn = b.id; x.onclick = () => b.fn && b.fn(); return x; };
     const back = mk({ id: 'back', label: '→ رجوع', fn: () => window.arcUiClosePv() }); bar.appendChild(back);
