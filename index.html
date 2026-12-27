@@ -1736,6 +1736,7 @@ tbody tr:hover { background: #F7FAFC; }
 </div><!-- end appRoot -->
 
 <script src="./lines-data.js"></script>
+<script src="./digits-norm.js"></script>
 <script src="./app-meter.js"></script>
 <script src="./app-update.js"></script>
 <script src="./local-copy.js"></script>
@@ -2689,6 +2690,7 @@ async function csRpc(name, args, opt) {
       try { if (window.LCopy) { if (_lc) { if (json.ok === true && !(opt && opt.__nosave)) _lc.rpcSave(name, args, json); } else if (json.ok === true) window.LCopy.rpcWrote(name); } } catch (e) {}
       return json;
     }
+    // N25R54digits3: توحيد الأرقام إلى 0-9 عند الكتابة/اللصق (digits-norm.js)؛ المذكرات وكلمات المرور مستثناة؛ السجلات القديمة لا تُمسّ
     // N25R53memofonts3: خطوط المذكرات تُحفظ وتُفحص محلياً (IndexedDB) وتُصلح عند التلف؛ لا استبدال تلقائي للخط
     // N25R52monthlyarchive2: تشخيص بلا بيانات: أين فشل الردّ (قراءة الجسم / تحليل JSON / شكل غير متوقع)
     const _bytes = _mTxt ? _mTxt.length : 0;
