@@ -35,12 +35,29 @@ function memoEnsureFonts() {
   if (!memoState) return Promise.resolve(true);
   const D = memoMD(), faces = D.neededFaces(memoState), key = faces.map(f => f.join(':')).join('|');
   return D.ensureFonts(faces).then(r => {
-    if (!r.ok) { memoFontNote('<span style="color:#c0392b;font-weight:700">⚠️ تعذّر تحميل الخط: ' + r.failed.join('، ') + ' — لن يُنشأ PDF/معاينة بهذا الخط (ولن يُستبدل بخط آخر). تأكد من الاتصال مرة واحدة ثم أعد المحاولة.</span>'); return false; }
-    memoFontNote('');
+    if (!r.ok) { memoFontNote('<span style="color:#c0392b;font-weight:700">⚠️ تعذّر تحميل الخط: ' + r.failed.join('، ') + ' — لن يُنشأ PDF/معاينة بهذا الخط (ولن يُستبدل بخط آخر). '+(navigator.onLine===false?'اتصل بالإنترنت مرة واحدة ثم أعد المحاولة.':'')+' <button type="button" onclick="memoRepairFonts()" style="margin-inline-start:6px;padding:3px 10px;border-radius:8px;border:1px solid #c0392b;background:#fff;color:#c0392b;font-family:inherit;cursor:pointer">إعادة تنزيل الخطوط وإصلاحها</button></span>'); return false; }
+    memoFontNote(memoStoreWarn ? memoStoreWarnHtml() : '');
     if (key !== memoFacesDrawn) { memoFacesDrawn = key; memoRedrawEditors(); }
     return true;
   });
 }
+let memoPreP = null, memoStoreWarn = false;
+function memoStoreWarnHtml() { return '<span style="color:#b9770e;font-weight:700">⚠️ الخطوط تعمل الآن لكن تعذّر حفظها على الجهاز — لن يعمل التصدير بلا إنترنت حتى يُحفظ. <button type="button" onclick="memoRepairFonts()" style="margin-inline-start:6px;padding:3px 10px;border-radius:8px;border:1px solid #b9770e;background:#fff;color:#b9770e;font-family:inherit;cursor:pointer">إعادة المحاولة</button></span>'; }
+function memoPrefetchFonts(force) {
+  if (memoPreP && !force) return memoPreP;
+  const D = memoMD(); if (!D || !D.prefetchFonts) return Promise.resolve(null);
+  const p = D.prefetchFonts({ force: !!force }).then(r => { memoStoreWarn = r.ok && !r.offlineReady; if (!r.offlineReady) memoPreP = null; if (memoState) memoEnsureFonts(); else if (memoStoreWarn) memoFontNote(memoStoreWarnHtml()); return r; }).catch(() => { memoPreP = null; return null; });
+  memoPreP = p; return p;
+}
+// زر الإصلاح: إعادة تنزيل كل الخطوط وفحصها واستبدال أي نسخة تالفة على الجهاز (لا حذف لبيانات المذكرات ولا استبدال خط بآخر)
+window.memoRepairFonts = async function () {
+  if (navigator.onLine === false) { showToast('⚠️ لا يوجد اتصال — اتصل بالإنترنت ثم أعد المحاولة', 'error'); return; }
+  showToast('⏳ جارٍ تنزيل الخطوط وفحصها…', 'info');
+  memoPreP = null; const r = await memoPrefetchFonts(true);
+  if (r && r.ok && r.offlineReady) { showToast('✅ الخطوط سليمة ومحفوظة على الجهاز (جاهزة بلا إنترنت)', 'success'); memoFontNote(''); }
+  else if (r && r.ok) { showToast('⚠️ الخطوط سليمة لكن تعذّر حفظها على الجهاز: ' + r.unsaved.join('، ') + ' — غير جاهزة بلا إنترنت', 'error'); }
+  else showToast('❌ تعذّر إصلاح: ' + ((r && r.failed || []).join('، ') || 'خطأ'), 'error');
+};
 function memoScheduleFonts() { clearTimeout(memoFontTimer); memoFontTimer = setTimeout(memoEnsureFonts, 250); }
 function memoOnChange() { memoScheduleFonts(); }
 
@@ -73,7 +90,7 @@ function memoMountEditors() {
   }
   renderMemoTableEditor(); renderMemoAttachmentsEditor();
   memoFacesDrawn = ''; memoEnsureFonts();
-  setTimeout(() => { memoMD().ensureFonts(MEMO_ALL_FACES.filter(f => f[0] !== 'TNR')).catch(() => {}); }, 4000);     // تخزين مسبق هادئ للخطوط العربية (TNR عند أول استخدام)
+  memoPrefetchFonts();     // N25R53: كل الخطوط وأوزانها (SA/TNR/TA/PT) تُنزَّل وتُفحص وتُحفظ على الجهاز فوراً، لا عند أول استخدام
 }
 function memoSetState(st, orig) {
   memoState = st; memoOrig = orig || null;
@@ -684,7 +701,7 @@ function memoHdr(official) {
     from: (document.getElementById('memo_from').value || '').trim()
   };
 }
-function memoFontFailMsg(e) { return '❌ تعذّر تحميل الخط (' + (e.failed || []).join('، ') + ') — لم يُنشأ الملف ولم يُستبدل الخط بآخر. اتصل بالإنترنت مرة واحدة وأعد المحاولة'; }
+function memoFontFailMsg(e) { return '❌ تعذّر تحميل الخط (' + (e.failed || []).join('، ') + ') — لم يُنشأ الملف ولم يُستبدل الخط بآخر. ' + (navigator.onLine === false ? 'اتصل بالإنترنت مرة واحدة ثم أعد المحاولة' : 'اضغط «إعادة تنزيل الخطوط وإصلاحها» في محرر المذكرة'); }
 
 function memoCloseEditorPreview() { memoOvUnmount(document.getElementById('memoPreviewOv')); }
 async function previewMemo() {

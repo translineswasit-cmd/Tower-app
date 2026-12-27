@@ -2689,6 +2689,7 @@ async function csRpc(name, args, opt) {
       try { if (window.LCopy) { if (_lc) { if (json.ok === true && !(opt && opt.__nosave)) _lc.rpcSave(name, args, json); } else if (json.ok === true) window.LCopy.rpcWrote(name); } } catch (e) {}
       return json;
     }
+    // N25R53memofonts3: خطوط المذكرات تُحفظ وتُفحص محلياً (IndexedDB) وتُصلح عند التلف؛ لا استبدال تلقائي للخط
     // N25R52monthlyarchive2: تشخيص بلا بيانات: أين فشل الردّ (قراءة الجسم / تحليل JSON / شكل غير متوقع)
     const _bytes = _mTxt ? _mTxt.length : 0;
     const _out = { ok: false, code: res.ok ? 'bad_response' : ('http_' + res.status), http: res.status, stage: _stage === 'parse' && json !== null ? 'shape' : _stage, bytes: _bytes, ms: Date.now() - _t0, why: _mErrN || null };   // حقول تقنية فقط: لا بداية جسم ولا رسائل خادم
@@ -9387,6 +9388,15 @@ if ('serviceWorker' in navigator) {
             navigator.serviceWorker.ready.then(r => { if (r.active) r.active.postMessage('precache-export-libs'); }).catch(() => {});
           } catch (e) {}
         }, 12000);
+        // N25R53: خطوط المذكرات (SA/TNR/TA/PT بكل أوزانها) تُنزَّل وتُفحص وتُحفظ على الجهاز بعد الخمول وبالإنترنت، حتى لا يفشل أول تصدير بلا اتصال
+        setTimeout(() => {
+          try {
+            if (!navigator.onLine || (navigator.connection && navigator.connection.saveData)) return;
+            let done = null; try { done = JSON.parse(localStorage.getItem('memo_fonts_pre') || 'null'); } catch (e) {}
+            if (done && done.ok && Date.now() - done.at < 7 * 864e5) return;
+            if (typeof ensureMemoLoaded === 'function') ensureMemoLoaded().then(() => window.MemoDoc && MemoDoc.prefetchFonts && MemoDoc.prefetchFonts()).catch(() => {});
+          } catch (e) {}
+        }, 20000);
       })
       .catch(err => {});
   });

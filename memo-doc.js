@@ -259,25 +259,147 @@
   const lineHFor = st => st.px * st.fam.lh;
 
   // ---------------- fonts ----------------
-  const _loaded = new Map();               // css+weight → Promise<true|Error>
+  // N25-R53: الخطوط تُنزَّل كاملةً مرة واحدة، تُفحص (بنية sfnt + الطول + بصمة SHA-256 عند الحفظ وعند كل قراءة) وتُحفظ في IndexedDB على الجهاز؛
+  // الرسم يستعمل نسخة الجهاز مباشرة (FontFace من ArrayBuffer) فلا يعتمد على الشبكة ولا على كاش المتصفح/العامل. نسخة تالفة لا تُستعمل ولا تُحذف
+  // ولا يُستبدل بها خط آخر: تُستبدل فقط بنسخة سليمة جديدة تم التحقق منها. فشل التنزيل/الفحص = FONT_FAIL صريح (لا خط بديل صامت).
+  // N25R53b: بصمة SHA-256 والطول الأصليان لكل ملف خط (من مستودع GitHub). أي ملف يختلف بحرف أو بايت لا يُقبل ولا يُحفظ ولا يُستعمل.
+  // عند تغيير ملف خط عمداً يجب تحديث هذه البصمات (وبصمات service-worker.js) في نفس الإصدار.
+  const FONT_PINS = {
+    'SimplifiedArabic-Regular.ttf': { size: 83892, sha: '682209d26fc322197678da5a8039adbdbf2ab4d5ac591d209786b1a5d5dec15a' },
+    'SimplifiedArabic-Bold.ttf': { size: 84244, sha: '124038ee2670231cea36e138ba237a639995f8864259da1ad20498631dcb6377' },
+    'TimesNewRoman-Regular.ttf': { size: 775544, sha: '20ba51330e47aeea0326c299710eb30ee30db1dacbcbfaf2bbc770a37347eefa' },
+    'TimesNewRoman-Bold.ttf': { size: 781564, sha: '6087cb2c39fb83b0567e80e08b832aaa7a106a9bf3725fae2c59b2c6e0d35456' },
+    'TraditionalArabic-Regular.ttf': { size: 121128, sha: '288280cda237bc3bed37a5734b1156df216fff12b1fc156fbfa8d7569c25d3f6' },
+    'PTBoldHeading.ttf': { size: 106092, sha: '99ec1dce2576eb1412ee0da32346d52e4e409ddf0f153ffd822ea6c77b24c631' }
+  };
+  const FONT_DB = 'tower_memo_fonts', FONT_STORE = 'faces', FONT_MIN_BYTES = 20000;
+  const _loaded = new Map();               // face → Promise<true|Error>
+  const _faceInfo = {};                    // face → {source, repaired, reason}
   function faceKey(f, w) { return f + ':' + w; }
-  function ensureFace(f, w) {
+  let _fdb = null;
+  function fdbOpen() {
+    if (_fdb) return _fdb;
+    _fdb = new Promise((res, rej) => {
+      if (typeof indexedDB === 'undefined') return rej(new Error('IndexedDB unsupported'));
+      const r = indexedDB.open(FONT_DB, 1);
+      r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(FONT_STORE)) r.result.createObjectStore(FONT_STORE, { keyPath: 'file' }); };
+      r.onsuccess = () => { const db = r.result; db.onversionchange = () => { try { db.close(); } catch (e) {} _fdb = null; }; res(db); };
+      r.onerror = () => rej(r.error || new Error('IDB open failed'));
+      r.onblocked = () => rej(new Error('IDB blocked'));
+    }).catch(e => { _fdb = null; throw e; });
+    return _fdb;
+  }
+  async function fdbGet(file) { const db = await fdbOpen(); return new Promise((res, rej) => { const q = db.transaction(FONT_STORE, 'readonly').objectStore(FONT_STORE).get(file); q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error); }); }
+  async function fdbPut(rec) { const db = await fdbOpen(); return new Promise((res, rej) => { const tx = db.transaction(FONT_STORE, 'readwrite'); tx.objectStore(FONT_STORE).put(rec); tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('IDB abort')); }); }
+  // فحص بنية ملف TrueType/OpenType: حجم معقول، ترويسة sfnt، جدول الجداول داخل الملف، لا جدول يتجاوز الطول (قصّ/تنزيل ناقص)، جداول أساسية، سحر head
+  function sfntCheck(buf) {
+    try {
+      if (!(buf instanceof ArrayBuffer) || buf.byteLength < FONT_MIN_BYTES) return 'size';
+      const dv = new DataView(buf), tag = dv.getUint32(0);
+      if (tag !== 0x00010000 && tag !== 0x74727565 && tag !== 0x4F54544F) return 'magic';
+      const n = dv.getUint16(4); if (n < 5 || n > 64 || 12 + n * 16 > buf.byteLength) return 'directory';
+      const seen = {};
+      for (let k = 0; k < n; k++) {
+        const o = 12 + k * 16, t = String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3)), off = dv.getUint32(o + 8), len = dv.getUint32(o + 12);
+        if (off + len > buf.byteLength) return 'truncated'; seen[t] = off;
+      }
+      for (const t of ['head', 'hhea', 'maxp', 'hmtx', 'cmap']) if (seen[t] === undefined) return 'tables';
+      if (seen.glyf === undefined && seen['CFF '] === undefined) return 'tables';
+      if (dv.getUint32(seen.head + 12) !== 0x5F0F3CF5) return 'head';
+      return null;
+    } catch (e) { return 'unreadable'; }
+  }
+  async function sha256Hex(buf) {
+    try { if (!(window.crypto && crypto.subtle)) return null; const d = new Uint8Array(await crypto.subtle.digest('SHA-256', buf)); let h = ''; for (let k = 0; k < d.length; k++) h += (d[k] < 16 ? '0' : '') + d[k].toString(16); return h; } catch (e) { return null; }
+  }
+  // فحص ملف مقابل البصمة المثبّتة: الطول الأصلي + SHA-256 + بنية sfnt. null = سليم؛ وإلا سبب الرفض. بلا crypto.subtle لا يُقبل شيء (فشل مغلق).
+  async function pinProblem(buf, file) {
+    const pin = FONT_PINS[file]; if (!pin) return 'nopin';
+    if (!(buf instanceof ArrayBuffer)) return 'missing';
+    if (buf.byteLength !== pin.size) return 'length';
+    const why = sfntCheck(buf); if (why) return why;
+    const h = await sha256Hex(buf); if (!h) return 'nohash';
+    return h === pin.sha ? null : 'hash';
+  }
+  async function recProblem(rec, file) { return pinProblem(rec && rec.buf, file); }
+  async function downloadFont(file) {
+    let last = null;
+    for (let a = 0; a < 3; a++) {
+      try {
+        const url = FONT_DIR + file + (a === 0 ? '' : '?mf=' + Date.now() + a);        // المحاولة الأولى بالعنوان العادي، والتالية بعنوان مختلف لتجاوز أي استجابة تالفة مخزّنة
+        const r = await fetch(url, { cache: 'reload' });
+        if (!r.ok || r.status !== 200) throw new Error('HTTP ' + r.status);
+        const buf = await r.arrayBuffer(); const bad = await pinProblem(buf, file); if (bad) throw new Error('rejected:' + bad);
+        return buf;
+      } catch (e) { last = e; if (a < 2) await new Promise(res => setTimeout(res, 400 * (a + 1))); }
+    }
+    throw last || new Error('download failed');
+  }
+  async function persistFont(file, buf) {          // حفظ ثم قراءة راجعة؛ true فقط إذا ثبتت النسخة السليمة فعلاً في IndexedDB
+    try { await fdbPut({ file, buf, size: buf.byteLength, sha256: FONT_PINS[file].sha, at: Date.now(), v: 2 }); const back = await fdbGet(file); return !(await recProblem(back, file)); } catch (e) { return false; }
+  }
+  // البايتات السليمة لملف خط (لا تُحفظ هنا): من الجهاز إن طابقت البصمة المثبّتة، وإلا تنزيل جديد يُفحص. الحفظ/الاستبدال يتم في ensureFace بعد نجاح FontFace.load فقط.
+  async function fontBytes(file, force) {
+    const info = { file, source: null, repaired: false, reason: null, stored: false };
+    let rec = null; try { rec = await fdbGet(file); } catch (e) { info.idb = String(e && e.message || e); }
+    if (rec && !force) { const bad = await recProblem(rec, file); if (!bad) { info.source = 'device'; info.stored = true; return { buf: rec.buf, info }; } info.repaired = true; info.reason = bad; }
+    else if (rec && force) info.repaired = true;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { const e = new Error('offline: ' + (info.reason || 'no local copy')); e.fontFile = file; e.reason = info.reason || 'missing'; throw e; }
+    let buf; try { buf = await downloadFont(file); } catch (e) { const er = new Error('download: ' + (e && e.message || e)); er.fontFile = file; er.reason = info.reason || 'missing'; er.net = true; throw er; }
+    info.source = 'network'; return { buf, info };
+  }
+  function ensureFace(f, w, force) {
     const fam = FONTS[f]; if (!fam || fam.legacy) return Promise.resolve(true);
-    const key = faceKey(f, w); if (_loaded.has(key)) return _loaded.get(key);
+    const key = faceKey(f, w); if (_loaded.has(key) && !force) return _loaded.get(key);
     const file = fam.files[w]; if (!file) return Promise.resolve(true);
     const p = (async () => {
       if (typeof FontFace === 'undefined' || !document.fonts) throw new Error('FontFace unsupported');
-      const ff = new FontFace(fam.css, 'url(' + FONT_DIR + file + ')', { weight: String(w), style: 'normal' });
-      await ff.load(); document.fonts.add(ff);
-      return true;
+      let again = !!force;
+      for (let a = 0; a < 2; a++) {
+        const { buf, info } = await fontBytes(file, again);
+        let ff;
+        try { ff = new FontFace(fam.css, buf.slice(0), { weight: String(w), style: 'normal' }); await ff.load(); }
+        catch (e) { if (a === 1 || info.source === 'network') { const er = new Error('parse: ' + (e && e.message || e)); er.fontFile = file; er.reason = 'parse'; throw er; } again = true; continue; }   // نسخة الجهاز لم تُفسَّر: ننزّل نسخة جديدة؛ لا تُستبدل نسخة الجهاز قبل نجاح تحميل الجديدة
+        if (info.source === 'network') info.stored = await persistFont(file, buf);   // الحفظ/الاستبدال بعد نجاح FontFace.load فقط
+        document.fonts.add(ff); _faceInfo[key] = info;
+        return true;
+      }
     })().catch(e => { _loaded.delete(key); throw e; });
     _loaded.set(key, p); return p;
   }
-  // يحمّل الخطوط المطلوبة؛ يُرجع {ok, failed:[labels]}. لا بديل صامتاً: الفشل يُبلَّغ ويُمنع الإخراج.
-  async function ensureFonts(needs) {
-    const failed = [];
-    await Promise.all(needs.map(async ([f, w]) => { try { await ensureFace(f, w); } catch (e) { const l = (FONTS[f] || {}).label || f; if (failed.indexOf(l) < 0) failed.push(l); } }));
-    return { ok: failed.length === 0, failed };
+  // يحمّل الخطوط المطلوبة؛ يُرجع {ok, failed:[labels], details}. لا بديل صامتاً: الفشل يُبلَّغ ويُمنع الإخراج.
+  async function ensureFonts(needs, force) {
+    const failed = [], details = [];
+    await Promise.all(needs.map(async ([f, w]) => { try { await ensureFace(f, w, force); } catch (e) { const l = (FONTS[f] || {}).label || f; if (failed.indexOf(l) < 0) failed.push(l); details.push({ face: f + ':' + w, label: l, file: e && e.fontFile || null, reason: e && e.reason || String(e && e.message || e).slice(0, 80), net: !!(e && e.net) }); } }));
+    return { ok: failed.length === 0, failed, details };
+  }
+  const ALL_FACES = (() => { const out = []; Object.keys(FONTS).forEach(f => { const fam = FONTS[f]; if (fam.legacy) return; Object.keys(fam.files).forEach(w => out.push([f, Number(w)])); }); return out; })();
+  // تخزين مسبق لكل خطوط المذكرات بكل أوزانها (SA400/700, TNR400/700, TA400, PT400): يتحقق من نسخة الجهاز ويُصلح التالف، ولا ينزّل إلا الناقص/التالف.
+  async function prefetchFonts(opt) {
+    const force = !!(opt && opt.force), t0 = Date.now(), out = { ok: true, offlineReady: true, total: ALL_FACES.length, device: 0, downloaded: 0, repaired: 0, unsaved: [], failed: [], details: [] };
+    for (const [f, w] of ALL_FACES) {
+      const key = faceKey(f, w), l = FONTS[f].label + ' ' + w;
+      try {
+        const before = _faceInfo[key];
+        await ensureFace(f, w, force || (before && before.stored === false));        // حمّلنا سابقاً دون أن يثبت الحفظ: نعيد محاولة الحفظ
+        const i0 = _faceInfo[key] || {}, i = i0 === before ? { source: 'device', stored: true } : i0;
+        if (i.source === 'network') out.downloaded++; else out.device++; if (i.repaired) out.repaired++;
+        if (!i.stored) { out.offlineReady = false; out.unsaved.push(l); }
+      } catch (e) { out.ok = false; out.offlineReady = false; out.failed.push(l); out.details.push({ face: l, file: e && e.fontFile || null, reason: e && e.reason || String(e && e.message || e).slice(0, 80) }); }
+    }
+    out.ms = Date.now() - t0;
+    try { if (out.offlineReady) localStorage.setItem('memo_fonts_pre', JSON.stringify({ at: Date.now(), ok: true, total: out.total })); else localStorage.removeItem('memo_fonts_pre'); } catch (e) {}
+    return out;
+  }
+  // إصلاح يدوي/تلقائي: إعادة تنزيل الخطوط المعطوبة (أو الكل) واستبدال نسخة الجهاز بنسخة سليمة فقط
+  async function repairFonts(faces) { const list = faces && faces.length ? faces : ALL_FACES; return ensureFonts(list, true); }
+  async function fontStatus() {
+    const rows = [];
+    for (const [f, w] of ALL_FACES) {
+      const file = FONTS[f].files[w]; let rec = null, bad = null; try { rec = await fdbGet(file); bad = rec ? await recProblem(rec, file) : 'missing'; } catch (e) { bad = 'idb'; }
+      rows.push({ face: f + ':' + w, file, stored: !!rec, bytes: rec ? rec.size : 0, sha256: rec ? rec.sha256 : null, at: rec ? rec.at : null, problem: bad, loaded: _loaded.has(faceKey(f, w)) });
+    }
+    return rows;
   }
   function neededFaces(st) {
     const set = new Map(), add = (run, base) => { const r = resolve(run, base); if (r.fam.legacy) return; set.set(faceKey(r.f, r.fam.files[700] && r.b ? 700 : 400), [r.f, r.fam.files[700] && r.b ? 700 : 400]); };
@@ -680,8 +802,10 @@
   }
   // يحمّل الخطوط ثم يخطّط؛ يرمي Error({code:'FONT_FAIL', failed}) عند أي فشل (لا إخراج بخط بديل)
   async function renderPages(state, hdr, scale) {
-    const f = await ensureFonts(neededFaces(state));
-    if (!f.ok) { const e = new Error('FONT_FAIL: ' + f.failed.join('، ')); e.code = 'FONT_FAIL'; e.failed = f.failed; throw e; }
+    const need = neededFaces(state);
+    let f = await ensureFonts(need);
+    if (!f.ok && !(typeof navigator !== 'undefined' && navigator.onLine === false)) f = await ensureFonts(need.filter(([ff, ww]) => f.details.some(d => d.face === ff + ':' + ww)), true);   // إصلاح تلقائي: إعادة تنزيل الخط المعطوب ثم المحاولة (لا خط بديل)
+    if (!f.ok) { const e = new Error('FONT_FAIL: ' + f.failed.join('، ')); e.code = 'FONT_FAIL'; e.failed = f.failed; e.details = f.details; throw e; }
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
     const lay = layoutDocument(state, hdr);
     return { lay, canvases: lay.pages.map(p => drawPage(p, scale || 3)) };
@@ -801,7 +925,7 @@
     U, W, H, FONTS, PICK, KEYS, SIZE_MIN, SIZE_MAX, CLOSING_TEXT, SKEW,
     baseDefaults, baseLegacy, legacyState, newState, stateFromLayout, layoutFromState, plainTableData, tableOwners, tableHasMerges, tableMergeCheck, tableMerge, tableUnmerge, tableLineLoss, tableDeleteRow, tableDeleteCol, cellFilled,
     KEYS_ALL: KEYS, AL, AL_DEFAULT, cleanA, mkLine, attPlainList, normList, fromLine, attOf, lineHas, cleanRuns, cleanParas, cleanTable, cleanText, cleanStyle, cleanBase, clampS, runsText, paraText, parasPlain, tablePlain, plainToParas, plainToTable, afterHasText, normPlain,
-    resolve, fontString, ensureFonts, neededFaces, layoutDocument, drawPage, renderPages, buildDocxBlob, buildDocHtml, escHtml, runsHtml,
+    resolve, fontString, ensureFonts, prefetchFonts, repairFonts, fontStatus, sfntCheck, neededFaces, layoutDocument, drawPage, renderPages, buildDocxBlob, buildDocHtml, escHtml, runsHtml,
     _meas: meas, _joinsNext: joinsNext, _joinsPrev: joinsPrev, _prepWord: prepWord, _tokens: tokens
   };
 })();

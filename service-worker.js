@@ -1,8 +1,54 @@
-const CACHE_NAME = 'tower-app-v335-C6r119-N25R52monthlyarchive2';
+const CACHE_NAME = 'tower-app-v335-C6r122-N25R53memofonts3';
 // N23: خطوط المذكرة في كاش مستقل غير مرتبط برقم الإصدار (≈1.9MB): لا تُعاد تنزيلها مع كل إصدار، وتُخزَّن عند أول استخدام للمذكرة (دون إبطاء بدء التطبيق).
-const FONT_CACHE = 'tower-memo-fonts-v1';
-
-
+const FONT_CACHE = 'tower-memo-fonts-v2';
+// N25R53b: مكتبة Word المثبّتة للمذكرة في كاش مستقل يبقى عبر التحديثات؛ تُنقل إليه نسخ الإصدارات السابقة (من tower-memo-fonts-v1/v2) قبل حذف القديم
+const DOCX_CACHE = 'tower-memo-docx-v1';
+const DOCX_PINS = { 'docx-9.7.1.iife.js': 'd5ec4f5a8b99740845974f5f6f020d6e5b1b6c27026195befc67eb37035c84c7' };
+// بصمة SHA-256 والطول الأصلي لكل خط (يجب أن تطابق FONT_PINS في memo-doc.js)
+const FONT_PINS = {
+  'SimplifiedArabic-Regular.ttf': { size: 83892, sha: '682209d26fc322197678da5a8039adbdbf2ab4d5ac591d209786b1a5d5dec15a' },
+  'SimplifiedArabic-Bold.ttf': { size: 84244, sha: '124038ee2670231cea36e138ba237a639995f8864259da1ad20498631dcb6377' },
+  'TimesNewRoman-Regular.ttf': { size: 775544, sha: '20ba51330e47aeea0326c299710eb30ee30db1dacbcbfaf2bbc770a37347eefa' },
+  'TimesNewRoman-Bold.ttf': { size: 781564, sha: '6087cb2c39fb83b0567e80e08b832aaa7a106a9bf3725fae2c59b2c6e0d35456' },
+  'TraditionalArabic-Regular.ttf': { size: 121128, sha: '288280cda237bc3bed37a5734b1156df216fff12b1fc156fbfa8d7569c25d3f6' },
+  'PTBoldHeading.ttf': { size: 106092, sha: '99ec1dce2576eb1412ee0da32346d52e4e409ddf0f153ffd822ea6c77b24c631' }
+};
+async function pinnedOk(resp, pin) {   // 200 + الطول + SHA-256 يطابق البصمة المثبّتة
+  try {
+    if (!resp || resp.status !== 200 || !pin) return false;
+    const b = await resp.clone().arrayBuffer(); if (pin.size && b.byteLength !== pin.size) return false;
+    const d = new Uint8Array(await crypto.subtle.digest('SHA-256', b)); let h = ''; for (let k = 0; k < d.length; k++) h += (d[k] < 16 ? '0' : '') + d[k].toString(16);
+    return h === pin.sha;
+  } catch (e) { return false; }
+}
+async function safePut(c, req, resp) { await c.put(req, resp); }
+// قبل حذف أي كاش قديم: انقل مكتبة docx السليمة إلى DOCX_CACHE وتحقق من بصمتها هناك؛ لا يُحذف الأصل (ولا الكاش الذي يحويه) إلا بعد نجاح النقل
+// والمطابقة. وجود نسخة تالفة في الوجهة لا يمنع النقل (تُستبدل بالسليمة)، وفشل النقل يُبقي الأصل السليم كما هو. يعيد مجموعة أسماء الكاشات التي يجب ألا تُحذف.
+async function migrateMemoCaches() {
+  const keep = new Set();
+  try {
+    const keys = await caches.keys(), dc = await caches.open(DOCX_CACHE);
+    for (const k of keys) {
+      if (k !== 'tower-memo-fonts-v1' && k !== FONT_CACHE) continue;
+      let c; try { c = await caches.open(k); } catch (e) { keep.add(k); continue; }
+      for (const req of await c.keys()) {
+        const name = req.url.split('?')[0].split('/').pop();
+        if (DOCX_PINS[name]) {
+          const pin = { sha: DOCX_PINS[name] }, src = await c.match(req);
+          if (!(await pinnedOk(src, pin))) continue;                      // الأصل نفسه تالف: لا شيء يُحفظ
+          let done = false;
+          try {
+            if (await pinnedOk(await dc.match(req), pin)) done = true;    // الوجهة سليمة أصلاً
+            else { await safePut(dc, req, src.clone()); done = await pinnedOk(await dc.match(req), pin); }   // وجهة ناقصة/تالفة: انقل ثم تحقق من البصمة
+          } catch (e) { done = false; }
+          if (!done) { keep.add(k); continue; }                           // فشل النقل: يبقى الأصل
+          if (k === FONT_CACHE) { try { await c.delete(req); } catch (e) {} }   // حُفظت نسخة موثّقة في الوجهة؛ يُحذف من كاش الخطوط
+        } else if (k === FONT_CACHE && FONT_PINS[name] && !(await pinnedOk(await c.match(req), FONT_PINS[name]))) { try { await c.delete(req); } catch (e) {} }
+      }
+    }
+  } catch (e) { for (const k of ['tower-memo-fonts-v1', FONT_CACHE]) keep.add(k); }
+  return keep;
+}
 // v335-C6r28 (P03-C4): مكتبات التصدير المحلية (jsPDF/XLSX/ExcelJS) في كاش مستقل غير مرتبط برقم إصدار التطبيق (≈2.2MB): لا تُعاد تنزيلها مع كل إصدار.
 // لا تدخل CRITICAL_ASSETS فلا تؤخّر التثبيت ولا بدء التطبيق؛ تُخزَّن (أ) بعد خمول الصفحة بإنترنت عبر رسالة 'precache-export-libs' من الصفحة،
 // و(ب) عند أول جلب فعلي. لا تُخزَّن أي استجابة إلا إن طابقت الحجم وبصمة SHA-256 المثبّتين (يحمي من صفحة تسجيل دخول واي فاي مقيِّد أو تنزيل ناقص).
@@ -143,12 +189,12 @@ self.addEventListener('install', (event) => {
 // Activate: لا نحذف الكاش القديم إلا بعد التأكد أن النسخة الجديدة تحتوي صفحة رئيسية صالحة
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(async (newCache) => {
+    migrateMemoCaches().then(async (keepMemo) => { const newCache = await caches.open(CACHE_NAME); return [newCache, keepMemo]; }).then(async ([newCache, keepMemo]) => {
       const hasValidIndex = await newCache.match('./index.html');
       if (hasValidIndex) {
         const keys = await caches.keys();
         await Promise.all(
-          keys.filter(key => key !== CACHE_NAME && key !== FONT_CACHE && key !== LIB_CACHE).map(key => caches.delete(key))
+          keys.filter(key => key !== CACHE_NAME && key !== FONT_CACHE && key !== DOCX_CACHE && key !== LIB_CACHE && !keepMemo.has(key)).map(key => caches.delete(key))
         );
         // كاش المكتبات: يبقى؛ وتُحذف منه أي مادة خارج القائمة الحالية
         if (keys.includes(LIB_CACHE)) {
@@ -187,12 +233,31 @@ self.addEventListener('fetch', (event) => {
   // أي طلب غير GET (POST/PATCH/DELETE): لا يُعترض ولا يُخزَّن — التخزين المؤقت للقراءة فقط
   if (event.request.method !== 'GET') return;
 
-  // خطوط المذكرة ومكتبة docx المثبّتة للمذكرة: كاش مستقل، cache-first، تُخزَّن عند أول جلب ناجح
-  if (/\/(fonts\/[^/]+\.ttf|vendor\/docx-[^/]+\.js)$/.test(url)) {
-    event.respondWith(caches.open(FONT_CACHE).then(async (fc) => {
-      const hit = await fc.match(event.request); if (hit) return hit;
+  // N25R53b: خطوط TTF: لا تُخزَّن ولا تُقدَّم إلا إذا طابقت الطول والبصمة المثبّتين؛ الشبكة أولاً (تُصلح كاشاً تالفاً) ثم النسخة المخزّنة السليمة.
+  if (/\/fonts\/[^/]+\.ttf$/.test(url)) {
+    event.respondWith((async () => {
+      const fc = await caches.open(FONT_CACHE), pin = FONT_PINS[url.split('?')[0].split('/').pop()];
+      let net = null;
+      try { net = await fetch(event.request); } catch (e) { net = null; }
+      if (net && pin && await pinnedOk(net, pin)) { try { await fc.put(event.request, net.clone()); } catch (e) {} return net; }
+      const hit = await fc.match(event.request);
+      if (hit && pin && await pinnedOk(hit, pin)) return hit;
+      if (hit) { try { await fc.delete(event.request); } catch (e) {} }   // نسخة الكاش لا تطابق البصمة: تُحذف ولا تُقدَّم أبداً
+      if (net && !pin) return net;
+      return net && net.status !== 200 ? net : Response.error();
+    })());
+    return;
+  }
+  // مكتبة docx المثبّتة للمذكرة: كاش مستقل يبقى عبر التحديثات، cache-first؛ لا تُخزَّن إلا إذا طابقت البصمة المثبّتة
+  if (/\/vendor\/docx-[^/]+\.js$/.test(url)) {
+    event.respondWith(caches.open(DOCX_CACHE).then(async (dc) => {
+      const name = url.split('?')[0].split('/').pop(), sha = DOCX_PINS[name];
+      let hit = await dc.match(event.request);
+      if (hit && !(sha && await pinnedOk(hit, { sha }))) hit = null;     // نسخة الكاش لا تطابق البصمة: لا تُقدَّم
+      if (!hit) { for (const k of ['tower-memo-fonts-v2', 'tower-memo-fonts-v1']) { try { const o = await caches.open(k); const h = await o.match(event.request); if (h && sha && await pinnedOk(h, { sha })) { hit = h; try { await dc.put(event.request, h.clone()); } catch (e) {} break; } } catch (e) {} } }
+      if (hit) return hit;
       const net = await fetch(event.request);
-      if (net.ok) fc.put(event.request, net.clone());
+      if (net.ok && sha && await pinnedOk(net, { sha })) { try { await dc.put(event.request, net.clone()); } catch (e) {} }
       return net;
     }));
     return;
