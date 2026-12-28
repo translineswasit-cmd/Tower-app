@@ -261,7 +261,7 @@ async function openLineTowerDetails(lineName) {
   currentDrilldownLine = lineName; _tlScroll = null;
   document.getElementById('linesStatusView').style.display = 'none';
   document.getElementById('lineTowerListView').style.display = '';
-  document.getElementById('lineTowerListTitle').textContent = '🗼 أبراج خط ' + lineName;
+  document.getElementById('lineTowerListTitle').textContent = '🗼 أبراج خط ' + lineOfficialName(lineName);
   if (csLiveEnabled()) {   // v335-C6r6: الخط المختار وحده (طلب واحد) — لا loadTreatments ولا بقية الخطوط
     const heldAt = _lineHeldAt(lineName);
     if (heldAt) renderLineTowerList(lineName, { state: 'pending', at: heldAt });
@@ -437,7 +437,7 @@ async function openTowerDetail(lineName, towerNum, expectTid, opts) {
   try { if (typeof towerHistHide === 'function') towerHistHide(); } catch (e) {}
   document.getElementById('lineTowerListView').style.display = 'none';
   document.getElementById('towerDetailView').style.display = '';
-  document.getElementById('towerDetailTitle').textContent = `🗼 ${lineName} — برج ${towerNum}`;
+  document.getElementById('towerDetailTitle').textContent = `🗼 ${lineOfficialName(lineName)} — برج ${towerNum}`;
   document.getElementById('towerDetailBody').innerHTML = '<div class="empty-state">⏳ جاري التحميل...</div>';
   // v335-C6r2: برج واحد = قراءة حالة هذا البرج وحدها (لا loadTreatments ولا إعادة تحميل خط/خطوط). المعالجة تأتي من حالة البرج نفسها.
   if (csLiveEnabled()) {

@@ -96,7 +96,7 @@ function renderPeriodSummary() {
   if (!periodSummaryData.length) { wrap.innerHTML = '<div class="empty-state">لا توجد تقارير يومية محفوظة مطابقة لهذي الفترة/النشاط المختار</div>'; return; }
   wrap.innerHTML = periodSummaryData.map(e => {
     const activityLine = periodActs(e).map(a => ACTIVITY_LABELS[a]).join(' + ') || '—';
-    let html = `<div class="dep-card"><div class="dep-card-header"><div class="dep-card-title">${escapeHtml(e.line_name)}</div></div>`;
+    let html = `<div class="dep-card"><div class="dep-card-header"><div class="dep-card-title">${escapeHtml(lineOfficialName(e.line_name))}</div></div>`;
     html += `<p style="font-size:0.82rem;color:#4A5568;margin-top:6px"><b>النشاط:</b> ${escapeHtml(activityLine)}</p>`;
     if (e.visualDates.length) html += `<p style="font-size:0.8rem;margin-top:6px">🔍 كشف بصري: ${e.visualDates.length} مرة — بتاريخ ${escapeHtml(e.visualDates.join('، '))}</p>`;
     if (e.thermalEntries.length) {

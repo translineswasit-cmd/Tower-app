@@ -63,7 +63,7 @@ function renderOfficialFormArchiveList() {
       const n = Array.isArray(f.rows) ? f.rows.length : null;
       const badge = docqBadge(f);
       return `<div class="dep-card-header">
-          <div class="dep-card-title">📄 ${esc(f.line_name)}</div>
+          <div class="dep-card-title">📄 ${esc(lineOfficialName(f.line_name))}</div>
           <div class="dep-card-meta">📅 ${esc(f.inspection_date)}${n != null ? ' | 🗼 ' + n + ' برج' : ''} | 👤 ${esc(f.created_by || '—')}</div>
         </div>
         ${badge ? `<div style="margin-top:6px;font-size:0.78rem">${badge}</div>` : ''}`;

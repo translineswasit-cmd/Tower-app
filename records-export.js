@@ -190,7 +190,7 @@ async function confirmExportPDF() {
     for (const r of rows) {
       const dmgText = insulatorStateToText(r.insulator_state);
       const items = [
-        { text: `🗼 ${r.line_name || '-'} — برج ${r.tower_number || '-'} — ${r.tower_type || '-'} — ${r.voltage || ''} ك.ف`, fontSize: 13, fontWeight: 'bold', color: '#1a2e4a', bg: '#eef2f7', padY: 4 },
+        { text: `🗼 ${(lineOfficialName(r.line_name) || '-')} — برج ${r.tower_number || '-'} — ${r.tower_type || '-'} — ${r.voltage || ''} ك.ف`, fontSize: 13, fontWeight: 'bold', color: '#1a2e4a', bg: '#eef2f7', padY: 4 },
         { text: `📅 تاريخ الكشف: ${r.inspection_date || '-'}   |   👤 ${r.created_by_name || '-'}`, fontSize: 10, color: '#666', padY: 3 }
       ];
       { const idn = exportIdNote(r); if (idn) items.push({ text: `🔁 ${idn}`, fontSize: 10, color: '#7B341E', padY: 3 }); }   // N25-R20

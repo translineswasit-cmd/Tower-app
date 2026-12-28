@@ -391,7 +391,7 @@
     const ins = d.insp, lines = (ins.by_line = sortLineRows(ins.by_line || [], l => l.line)), mx = Math.max.apply(null, lines.map(l => l.tower_days).concat([1]));
     const shown = lines.slice(0, S.shownLines);
     const rows = shown.map((l, i) => `<button class="ps-row" data-act="insp-line" data-i="${i}">
-<div class="ps-rt"><span class="nm">${esc(l.line)}${variantBadge(l)}</span><span class="vl">${fmt(l.tower_days)} <small>كشف يومي</small></span></div>
+<div class="ps-rt"><span class="nm">${esc(lineOfficialName(l.line))}${variantBadge(l)}</span><span class="vl">${fmt(l.tower_days)} <small>كشف يومي</small></span></div>
 <div class="ps-track"><div class="ps-fill" style="--c:${COL.insp};width:${(100 * l.tower_days / mx).toFixed(1)}%"></div></div>
 <div class="ps-note">${fmt(l.towers)} برجاً مختلفاً · ${fmt(l.days)} يوم كشف · بين ${fmt(l.min_per_day)} و${fmt(l.max_per_day)} برجاً باليوم${l.raw_rows > l.tower_days ? ` · <b>${fmt(l.raw_rows - l.tower_days)}</b> سجل مكرّر لنفس البرج واليوم عُدّ مرة` : ''}</div></button>`).join('');
     return `<div class="ps-sec"><div class="ps-h" style="--c:${COL.insp}"><i></i><h3>نشاط الكشف</h3></div>
@@ -447,7 +447,7 @@ ${tr.records ? `<button class="ps-more" data-act="treat-all">كل سجلات ا�
     const mxs = { insp: Math.max.apply(null, all.map(x => x.insp).concat([1])), treat: Math.max.apply(null, all.map(x => x.treat).concat([1])), emg: Math.max.apply(null, all.map(x => x.emg).concat([1])) };
     const shown = all.slice(0, S.shownCmp || 8);
     const bar = (v, mx, c, t) => `<div><div class="t"><span>${t}</span><b>${fmt(v)}</b></div><div class="ps-track"><div class="ps-fill" style="--c:${c};width:${v ? (100 * v / mx).toFixed(1) : 0}%;${v ? '' : 'min-width:0'}"></div></div></div>`;
-    const rows = shown.map((l, i) => `<button class="ps-row" data-act="cmp-line" data-i="${i}"><div class="ps-rt"><span class="nm">${esc(l.line || 'غير محدد')}${l.variant ? ' <span class="ps-vb" title="' + esc(l.variant.join(' | ')) + '">⚠ اسم مشابه</span>' : ''}</span></div>
+    const rows = shown.map((l, i) => `<button class="ps-row" data-act="cmp-line" data-i="${i}"><div class="ps-rt"><span class="nm">${esc(lineOfficialName(l.line) || 'غير محدد')}${l.variant ? ' <span class="ps-vb" title="' + esc(l.variant.join(' | ')) + '">⚠ اسم مشابه</span>' : ''}</span></div>
 <div class="ps-tri">${bar(l.insp, mxs.insp, COL.insp, 'كشف')}${bar(l.treat, mxs.treat, COL.treat, 'معالجة')}${bar(l.emg, mxs.emg, COL.emg, 'طارئ')}</div></button>`).join('');
     const sb = ''; void [['insp', 'الكشف'], ['treat', 'المعالجات'], ['emg', 'الطارئ']].map(x => `<button class="${k === x[0] ? 'on' : ''}" data-act="sort" data-k="${x[0]}">ترتيب: ${x[1]}</button>`).join('');
     return `<div class="ps-sec"><div class="ps-h" style="--c:#2E4057"><i></i><h3>مقارنة الخطوط</h3></div>
@@ -667,7 +667,7 @@ ${iss.telegrams_ok === false ? '<div class="ps-note"><b>تعذّر قراءة ا
       case 'insp_towers':
         return `<button class="ps-row" data-sh="row" data-i="${i}"><div class="ps-rt"><span class="nm">برج ${esc(r.tower)}</span><span class="vl">${fmt(r.days)} <small>يوم كشف</small></span></div>${psNoteHtml(r)}<div class="ps-note">أول كشف ${esc(dateStr(r.first))} · آخر كشف ${esc(dateStr(r.last))}${r.raw_rows > r.days ? ` · <b>${fmt(r.raw_rows - r.days)}</b> سجل مكرّر عُدّ مرة` : ''}</div></button>`;
       case 'insp_days':
-        return `<button class="ps-row" data-sh="row" data-i="${i}"><div class="ps-rt"><span class="nm">برج ${esc(r.tower)} — ${esc(dateStr(r.date))}</span><span class="vl"><small>عرض الكشف ‹</small></span></div>${psNoteHtml(r)}<div class="ps-note">${esc(r.line)}${r.raw_rows > 1 ? ` · ${fmt(r.raw_rows)} سجلات لنفس اليوم عُدّت كشفاً واحداً (تُركَّب عند الفتح)` : ''}</div></button>`;
+        return `<button class="ps-row" data-sh="row" data-i="${i}"><div class="ps-rt"><span class="nm">برج ${esc(r.tower)} — ${esc(dateStr(r.date))}</span><span class="vl"><small>عرض الكشف ‹</small></span></div>${psNoteHtml(r)}<div class="ps-note">${esc(lineOfficialName(r.line))}${r.raw_rows > 1 ? ` · ${fmt(r.raw_rows)} سجلات لنفس اليوم عُدّت كشفاً واحداً (تُركَّب عند الفتح)` : ''}</div></button>`;
       case 'treat_towers': {
         const qn = r.unit ? qtyPlain({ unit: r.unit, qty: r.qty, pt: r.qty_partial_records, un: r.qty_unknown_records }) : '';
         return `<button class="ps-row" data-sh="row" data-i="${i}"><div class="ps-rt"><span class="nm">برج ${esc(r.tower)}</span><span class="vl">${fmt(r.records)} <small>سجل</small></span></div>${psNoteHtml(r)}<div class="ps-note">آخر معالجة ${esc(dateStr(r.last))}${qn ? ' · ' + esc(qn) : ''}</div></button>`;
@@ -681,7 +681,7 @@ ${iss.telegrams_ok === false ? '<div class="ps-note"><b>تعذّر قراءة ا
           else if (r.qty_state === 'partial') qn = `<div class="ps-note">الكمية المسجّلة: <b style="color:#1a2e4a">${fmt(r.qty)} ${u}</b> — <b>جزئي:</b> بعض البنود بلا عدد (غير محسوب)</div>`;
           else qn = `<div class="ps-note">الكمية المسجّلة: <b style="color:#1a2e4a">${fmt(r.qty)} ${u}</b></div>`;
         }
-        return `<div class="ps-card"><div class="top"><span>برج ${esc(r.tower)} · ${esc(dateStr(r.date))}</span><span style="font-weight:600;color:#718096">${esc(r.by || '')}</span></div><div class="mut">${esc(r.line)}</div>${psNoteHtml(r)}<div class="ps-pills">${itemPills(r.items)}</div>${types && (r.types || []).length > 1 ? `<div class="ps-pills">${types}</div>` : ''}${qn}${r.orphan ? '<div class="ps-orph">⚠ مرتبطة بكشف أُلغي سابقاً — محتسبة لأن المعالجة نفسها لم تُلغَ</div>' : ''}</div>`;
+        return `<div class="ps-card"><div class="top"><span>برج ${esc(r.tower)} · ${esc(dateStr(r.date))}</span><span style="font-weight:600;color:#718096">${esc(r.by || '')}</span></div><div class="mut">${esc(lineOfficialName(r.line))}</div>${psNoteHtml(r)}<div class="ps-pills">${itemPills(r.items)}</div>${types && (r.types || []).length > 1 ? `<div class="ps-pills">${types}</div>` : ''}${qn}${r.orphan ? '<div class="ps-orph">⚠ مرتبطة بكشف أُلغي سابقاً — محتسبة لأن المعالجة نفسها لم تُلغَ</div>' : ''}</div>`;
       }
       case 'emg_records':
         return `<div class="ps-card"><div class="top"><span>${r.type ? esc(r.type) : '<i style="color:#718096">بلا نوع مسجّل</i>'}</span><span class="ps-pill" style="--c:${r.status === 'تمت المعالجة' ? '#2F855A' : '#C05621'}">${esc(r.status || '—')}</span></div><div class="mut">${esc(r.line || 'خط غير محدد')}${r.tower ? ' · برج ' + esc(r.tower) : ''}</div>${psNoteHtml(r)}<div class="mut">بُلِّغ: ${esc(dateStr(r.reported))}${r.resolved ? ' · عولج: ' + esc(dateStr(r.resolved)) : ''}${r.by ? ' · ' + esc(r.by) : ''}</div>${r.details ? `<div class="mut" style="color:#4A5568">${esc(r.details)}</div>` : ''}</div>`;

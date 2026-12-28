@@ -126,7 +126,7 @@ async function memoDraftChoice() {      // 'keep' | 'drop' | null (إلغاء)
   if (!window.ArcUI) return 'drop';
   return await ArcUI.dialog((panel, fin) => {
     panel.innerHTML = '<h3 style="color:#2E4057">📝 مسودة غير محفوظة في المحرر</h3><div class="arc-kv">المحرر يحتوي كتابة لم تُحفظ بعد. فتح مذكرة للتعديل سيستبدل المحرر.</div><div class="arc-act" style="flex-direction:column"><button type="button" data-first id="mdKeep" style="background:#2E4057;color:#fff">احتفظ بالمسودة وعدّل المذكرة</button><button type="button" id="mdDrop" style="background:#FED7D7;color:#C53030">تجاهل المسودة</button><button type="button" id="mdNo">إلغاء</button></div>';
-    panel.querySelector('#mdKeep').onclick = () => fin('keep'); panel.querySelector('#mdDrop').onclick = () => fin('drop'); panel.querySelector('#mdNo').onclick = () => fin(null);
+    panel.querySelector('#mdKeep').onclick = () => fin('keep'); panel.querySelector('#mdDrop').onclick = () => { try { if (window.ResumeDraft) ResumeDraft.discard('memo'); } catch (e) {} fin('drop'); }; panel.querySelector('#mdNo').onclick = () => fin(null);
   });
 }
 
@@ -481,6 +481,9 @@ function memoBuildPayload(intent) {
 
 async function saveMemo() {
   if (!memoState) return;
+  const _rc = ResumeDraft.ctx();   // N25R59b
+  if (editingMemoId && !docqIsLocal(editingMemoId) && !(await ResumeDraft.guard('memo'))) return;   // N25R59a: سجل أحدث بالخادم؟ تنبيه قبل الحفظ
+  const _rs0 = ResumeDraft.sigNow('memo');
   const date = document.getElementById('memo_date').value;
   if (!date || !memoMD().parasPlain(memoState.body).trim()) { showToast('⚠️ اكمل التاريخ ومحتوى المذكرة', 'error'); return; }
   const intent = memoNumberIntent();
@@ -497,7 +500,7 @@ async function saveMemo() {
     showToast(r.reason === 'other_user' ? '⛔ هذه المذكرة المعلّقة تخص مستخدماً آخر على هذا الجهاز' : '⛔ تعذّر الحفظ على الجهاز — لم يُرسل شيء وبقيت الحقول', 'error');
     return;
   }
-  if (String(editingMemoId) === String(myRef)) memoCleanSig = sigAtSave;      // حُفظت (مؤكَّدة أو معلّقة بالجهاز): لا تُعدّ مسودة
+  if (String(editingMemoId) === String(myRef)) { memoCleanSig = sigAtSave; try { if (window.ResumeDraft) ResumeDraft.saved('memo', _rs0, _rc); } catch (e) {} }      // N25R59a: ما كُتب أثناء الحفظ يبقى مسودة (memoCleanSig = لحظة الحفظ)      // حُفظت (مؤكَّدة أو معلّقة بالجهاز): لا تُعدّ مسودة
   if (String(editingMemoId) !== String(myRef)) {          // انتقل المستخدم لمذكرة أخرى أثناء الانتظار: لا نلمس شاشته
     showToast(r.state === 'confirmed' ? '✅ تم حفظ المذكرة السابقة (مؤكَّدة بالخادم)' : (r.state === 'rejected' ? '⛔ رفض الخادم المذكرة السابقة — بصفحة المعلّقة للمراجعة' : '📱 حُفظت المذكرة السابقة على الجهاز فقط'), r.state === 'rejected' ? 'error' : undefined);
     return;
@@ -783,6 +786,7 @@ function memoEnterEdit(rec) {
     const { id, m, pend, official, wantNumber, st } = rec;
     editingMemoId = docqIsLocal(id) ? id : (m.id != null ? m.id : id);
     memoOfficialNumber = official; memoOfficialYear = memoYearOf(rec.officialDate);
+    try { const _bid = editingMemoId; window.__memoBase = null; if (window.ResumeDraft && !docqIsLocal(_bid)) sbFetch('memos?id=eq.' + encodeURIComponent(_bid) + '&select=*').then(r => r.ok ? r.json() : null).then(j => { if (Array.isArray(j) && j.length && String(editingMemoId) === String(_bid)) window.__memoBase = { id: _bid, h: ResumeDraft._hash(JSON.stringify(j[0])) }; }).catch(() => {}); } catch (e) {}   // N25R59: بصمة نسخة الخادم التي بدأ منها التعديل (تنبيه سجل أحدث عند الاستعادة)
     document.getElementById('memoHomeView').style.display = 'none';
     document.getElementById('memoNewView').style.display = 'block';
     document.getElementById('memoArchiveView').style.display = 'none';

@@ -251,7 +251,7 @@ async function renderEmergencyLog() {
         : `<span style="background:#C6F6D5;color:#22543D;padding:3px 10px;border-radius:20px;font-size:0.75rem;font-weight:700">✅ تمت المعالجة</span>`;
       return `<div class="dep-card" style="border-right-color:${borderColor};margin-bottom:12px">
         <div class="dep-card-header">
-          <div class="dep-card-title">⚡ ${r.line_name} — برج ${r.tower_number}</div>
+          <div class="dep-card-title">⚡ ${lineOfficialName(r.line_name)} — برج ${r.tower_number}</div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${statusBadge}</div>
         </div>
         ${(function(){ const n = csRowNote(r); return n ? '<div style="font-size:0.75rem;color:#7B341E">سُجّلت على الرقم ' + escapeHtml(String(r.tower_number)) + ' — ' + escapeHtml(n) + '</div>' : ''; })()}

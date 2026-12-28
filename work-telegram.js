@@ -274,7 +274,7 @@ async function renderTelegramLog() {
         : `<span style="background:#FED7D7;color:#822727;padding:3px 10px;border-radius:20px;font-size:0.75rem;font-weight:700">❌ لم تنفذ</span>`;
       return `<div style="border-right:4px solid ${borderColor};padding-right:8px">
         <div class="dep-card-header">
-          <div class="dep-card-title">📨 ${r.line_name}</div>
+          <div class="dep-card-title">📨 ${lineOfficialName(r.line_name)}</div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${statusBadge}</div>
         </div>
         <div style="margin:8px 0;font-weight:700;color:#2E4057;font-size:0.9rem">${r.work_type||'—'}</div>

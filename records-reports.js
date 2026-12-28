@@ -1449,7 +1449,7 @@ function renderHubLines() {
   const list = document.getElementById('hubLinesList');
   if (!lines.length) { list.innerHTML = `<div class="empty-state">لا توجد بيانات ${HUB_TYPE_LABELS[hubBrowseType]} بعد</div>`; return; }
   list.innerHTML = `<div class="page-title" style="grid-column:1/-1;font-size:1.05rem">${HUB_TYPE_LABELS[hubBrowseType]} — اختر الخط</div>` +
-    lines.map(line => `<div class="card" onclick="openHubDates('${line.replace(/'/g,"\\'")}')"><span class="icon">⚡</span><span class="label">${line}</span><span class="sublabel">${perLine.get(line)} تاريخ كشف</span></div>`).join('');
+    lines.map(line => `<div class="card" onclick="openHubDates('${line.replace(/'/g,"\\'")}')"><span class="icon">⚡</span><span class="label">${lineOfficialName(line)}</span><span class="sublabel">${perLine.get(line)} تاريخ كشف</span></div>`).join('');
 }
 
 function openHubDates(line) {
@@ -1635,7 +1635,7 @@ function renderHubDetail() {
   if (hubBrowseType === 'visual') {
     const withIssues = g.items.filter(r => ['sev_foundation','sev_iron','sev_insulator','sev_wires','sev_ground','sev_fire'].some(f => isIssueSev(r[f])));
     summary.innerHTML = `
-      <h3 style="margin-top:0">${g.line_name} — ${g.date}</h3>
+      <h3 style="margin-top:0">${lineOfficialName(g.line_name)} — ${g.date}</h3>
       <p style="font-size:0.85rem;color:#4A5568">🗼 عدد الأبراج المكشوفة: <b>${g.items.length}</b> | ⚠️ فيها ضرر: <b>${withIssues.length}</b></p>
       <button class="btn btn-del" style="margin-top:10px" onclick="deleteWholeHubDate()">🗑️ حذف هذا الكشف بالكامل (كل أبراج هذا التاريخ)</button>
       <button class="btn btn-primary" style="margin-top:6px" onclick="exportHubGroupNow()">📄 تصدير هذا الكشف (PDF)</button>
@@ -1654,7 +1654,7 @@ function renderHubDetail() {
 
   } else if (hubBrowseType === 'treat') {
     summary.innerHTML = `
-      <h3 style="margin-top:0">${g.line_name} — ${g.date}</h3>
+      <h3 style="margin-top:0">${lineOfficialName(g.line_name)} — ${g.date}</h3>
       <p style="font-size:0.85rem;color:#4A5568">🔧 عدد المعالجات: <b>${g.items.length}</b></p>
       <button class="btn btn-del" style="margin-top:10px" onclick="deleteWholeHubDate()">🗑️ حذف كل معالجات هذا التاريخ</button>
       <button class="btn btn-primary" style="margin-top:6px" onclick="exportHubGroupNow()">📄 تصدير هذا الكشف (PDF)</button>
@@ -1673,7 +1673,7 @@ function renderHubDetail() {
 
   } else if (hubBrowseType === 'thermal') {
     summary.innerHTML = `
-      <h3 style="margin-top:0">${g.line_name} — ${g.date}</h3>
+      <h3 style="margin-top:0">${lineOfficialName(g.line_name)} — ${g.date}</h3>
       <p style="font-size:0.85rem;color:#4A5568">🌡️ قراءات خام: <b>${g.raw.length}</b> | 📄 استمارات رسمية: <b>${g.forms.length}</b></p>
       <button class="btn btn-primary" style="margin-top:6px" onclick="exportHubGroupNow()">📄 تصدير هذا الكشف (PDF)</button>
     `;

@@ -301,7 +301,7 @@ function _treatContextRefresh(r, live, changed) {
   if (!r) { el.style.display = 'none'; return; }
   let dbl = false; try { dbl = isDoubleOperational(r.line_name, r.tower_number, r.insulator_state_2); } catch (e) { dbl = false; }
   const v = Number(r.voltage) ? ' — ' + Number(r.voltage) + ' ك.ف' : '';
-  el.textContent = '📍 ' + r.line_name + ' — برج ' + r.tower_number + v + ' — ' + (dbl ? 'دائرتان (تُعرض مغادرات الدائرتين)' : 'دائرة واحدة') + ' — ' + (live ? 'حالة حيّة من الخادم' : (changed ? 'حالة قديمة — تغيّرت على الخادم، تحتاج مراجعة' : 'حالة محفوظة بالجهاز')) + '. تُعالَج فقط المواضع التي تحدّدها؛ غيرها يبقى كما هو.';
+  el.textContent = '📍 ' + lineOfficialName(r.line_name) + ' — برج ' + r.tower_number + v + ' — ' + (dbl ? 'دائرتان (تُعرض مغادرات الدائرتين)' : 'دائرة واحدة') + ' — ' + (live ? 'حالة حيّة من الخادم' : (changed ? 'حالة قديمة — تغيّرت على الخادم، تحتاج مراجعة' : 'حالة محفوظة بالجهاز')) + '. تُعالَج فقط المواضع التي تحدّدها؛ غيرها يبقى كما هو.';
   el.style.display = '';
 }
 
@@ -385,6 +385,7 @@ function renderTreatItems() {
   body.innerHTML = html;
   if (insulatorDeps.length) buildTreatInsulatorUI(r.voltage||132, r.tower_type||'', r.line_name||'', 1);
   if (insulatorDeps2.length) buildTreatInsulatorUI(r.voltage||132, r.tower_type||'', r.line_name||'', 2);
+  try { if (window.ResumeDraft) ResumeDraft.mark('treat'); } catch (e) {}   // N25R59a: الحالة المعروضة عند الفتح = خط الأساس (لا تُعدّ مسودة)
 }
 
 function toggleOtherDep(key, btn) {
@@ -714,6 +715,7 @@ function renderSeverityPromptsBlock(touched) {
 }
 
 async function saveTreatment() {
+  const _rc = ResumeDraft.ctx(), _rs = ResumeDraft.sigNow('treat');   // N25R59b
   if (!currentTreatRecord) return;
   const r = currentTreatRecord;
 
@@ -906,6 +908,7 @@ async function saveTreatment() {
       return;
     }
     opsApplyEntryToCache(rr.entry);
+    try { if (window.ResumeDraft) ResumeDraft.saved('treat', _rs, _rc); } catch (e) {}   // N25R59a: حفظ متحقَّق بالجهاز
     showToast('✅ حُفظت المعالجة محلياً — لم تُؤكَّد على السيرفر بعد وستُرسل تلقائياً');
     finishLocalSave();
     opsSyncSoon();

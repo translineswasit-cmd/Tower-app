@@ -251,7 +251,7 @@ async function depxLoadLines() {
   wrap.innerHTML = note + rows.map(x => `
       <label style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:0.82rem;border-bottom:1px solid #F0F2F5">
         <input type="checkbox" class="depExportLineChk" value="${depxEsc(x.line)}" onchange="updateDepExportTowerList()">
-        <span>${depxEsc(x.line)}</span><span style="margin-inline-start:auto;color:#718096;font-size:0.74rem">${x.towers} برج</span>
+        <span>${depxEsc(lineOfficialName(x.line))}</span><span style="margin-inline-start:auto;color:#718096;font-size:0.74rem">${x.towers} برج</span>
       </label>`).join('');
 }
 

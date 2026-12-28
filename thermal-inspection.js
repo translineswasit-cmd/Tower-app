@@ -260,7 +260,7 @@ function renderActiveThermalTabs() {
     const isActive = ln === currentThermalLine ? ' active' : '';
     const safe = String(ln).replace(/'/g,"\\'");
     return `<div class="line-tab${isActive}">
-      <span class="line-tab-name" onclick="switchToThermalTab('${safe}')">${ln}</span>
+      <span class="line-tab-name" onclick="switchToThermalTab('${safe}')">${lineOfficialName(ln)}</span>
       <button class="line-tab-end" onclick="endThermalLine('${safe}')">⏹️ إنهاء</button>
     </div>`;
   }).join('');
@@ -453,7 +453,8 @@ async function saveThermalPoint() {
   // لا يُفرَّغ شيء ولا تُعلَن رسالة «حُفظ» قبل نجاح فعلي: إما تأكيد الخادم أو تخزين دائم مُتحقَّق منه بالجهاز. فشل التخزين = تبقى الحقول والبرج المختار وهويته.
   // N25-R14a: بعد تبديل الحساب أثناء الانتظار لا نلمس واجهة الحساب الجديد؛ القياس يُخزَّن باسم صاحبه الأصلي (ownerUid) أو يُؤكَّد بالخادم بجلسته.
   const keepOnStorageFail = () => { if (live()) { showToast('⛔ لم يُحفظ القياس — تعذّر التخزين على الجهاز. القراءات والبرج المختار باقية؛ حرّر مساحة ثم اضغط «تم» مرة أخرى', 'error'); btn.disabled = false; } else showToast('⛔ تعذّر تخزين قياس الحساب السابق على الجهاز', 'error'); };
-  const done = (msg, err) => { if (!live()) return; showToast(msg, err); btn.disabled = false; resetThermalReadingInputs(); };
+  const _rc = ResumeDraft.ctx(), _rs = ResumeDraft.sigNow('th');
+  const done = (msg, err) => { if (!live()) return; try { if (window.ResumeDraft) ResumeDraft.saved('th', _rs, _rc); } catch (e) {} showToast(msg, err); btn.disabled = false; resetThermalReadingInputs(); };
   try {
     if (navigator.onLine !== false) {
       let res = null;
@@ -521,7 +522,8 @@ async function saveLineEntryPoint() {
     if (_leRetry && _leRetry.sig === sig) rec.client_uuid = _leRetry.rec.client_uuid; else _leRetry = { sig, rec }; }
   const btn = document.getElementById('leSaveBtn');
   btn.disabled = true;
-  const fin = (msg, err) => { if (!live()) return; showToast(msg, err); btn.disabled = false; resetThermalReadingInputs(); };
+  const _rc = ResumeDraft.ctx(), _rs = ResumeDraft.sigNow('th');
+  const fin = (msg, err) => { if (!live()) return; try { if (window.ResumeDraft) ResumeDraft.saved('th', _rs, _rc); } catch (e) {} showToast(msg, err); btn.disabled = false; resetThermalReadingInputs(); };
   try {
     if (navigator.onLine !== false) {
       let res = null; try { res = await sbFetch('line_entry_thermal?on_conflict=client_uuid', { method: 'POST', headers:{'Prefer':'resolution=ignore-duplicates'}, body: JSON.stringify(rec) }); } catch (e) { res = null; }

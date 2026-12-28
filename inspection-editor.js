@@ -100,7 +100,7 @@ function openTowerModalImpl(lineName, towerNum, scrollY0) {
   tSel.value = towerNum;
   onTowerChange();
   csInsCfgRefresh();
-  document.getElementById('modalTowerTitle').textContent = '🗼 برج رقم ' + towerNum + ' — ' + lineName;   // N25-R10: الخط ظاهر في النافذة نفسها (على الآيفون يُخفيه ما خلف النافذة)
+  document.getElementById('modalTowerTitle').textContent = '🗼 برج رقم ' + towerNum + ' — ' + lineOfficialName(lineName);   // N25-R10: الخط ظاهر في النافذة نفسها (على الآيفون يُخفيه ما خلف النافذة)
   try { csInsContextRefresh(); } catch (e) { /* UI only */ }
   document.getElementById('towerInspectionModal').classList.add('show');
   csInsCfgRefresh();   // N25-R4i: بعد ظهور النافذة (يُظهر خطأ/إعادة محاولة صريحة إن لم تُهيَّأ العوازل)
@@ -119,11 +119,12 @@ function csInsContextRefresh() {
   if (!line || !tower) { el.style.display = 'none'; return; }
   let dbl = false; try { dbl = isDoubleOperational(line, tower); } catch (e) { dbl = false; }
   const v = Number(currentVoltage) ? ' — ' + Number(currentVoltage) + ' ك.ف' : '';
-  el.textContent = '📍 ' + line + ' — برج ' + tower + v + ' — ' + (dbl ? 'دائرتان (تظهر عوازل الدائرتين)' : 'دائرة واحدة (عوازل الدائرة الأولى فقط)') + '. سجّل فقط ما رصدته فعلاً؛ القسم الذي تتركه فارغاً لا يُسجَّل ولا يُعدّ سليماً.';
+  el.textContent = '📍 ' + lineOfficialName(line) + ' — برج ' + tower + v + ' — ' + (dbl ? 'دائرتان (تظهر عوازل الدائرتين)' : 'دائرة واحدة (عوازل الدائرة الأولى فقط)') + '. سجّل فقط ما رصدته فعلاً؛ القسم الذي تتركه فارغاً لا يُسجَّل ولا يُعدّ سليماً.';
   el.style.display = '';
 }
 
 function closeTowerInspectionModal() {
+  try { if (window.ResumeDraft) ResumeDraft.discard('insp'); } catch (e) {}   // N25R59: إغلاق صريح من المستخدم = تجاهل المسودة
   window._openPin = null;
   invalidatePrefill(); // v334: أي نتيجة متأخرة بعد الإغلاق تُهمل
   if (document.activeElement && document.activeElement !== document.body && typeof document.activeElement.blur === 'function') {
@@ -1192,6 +1193,7 @@ function setFormData(d, opts) {
 }
 
 function cancelEdit() {
+  try { if (window.ResumeDraft) ResumeDraft.discard('insp'); } catch (e) {}   // N25R59a: إلغاء صريح
   const _o = window._editOrigin; window._editOrigin = null;   // v335-C6r12 (N19): أصل التعديل (الأرشيف) إن وُجد
   editId=null; clearForm();
   document.getElementById('towerInspectionModal').classList.remove('show'); popLevelIfMatches(closeTowerInspectionModal);
@@ -1213,6 +1215,7 @@ function withSoftTimeout(promise, ms) {
 
 let _saveRecBusyUntil = 0;
 async function saveRecord() {
+  if (editId && !(await ResumeDraft.guard('insp'))) return;   // N25R59a: سجل أحدث بالخادم؟ تنبيه قبل حفظ التعديل
   const d = getFormData();
   if (!d.line_name || !d.tower_number) { showToast('⚠️ اسم الخط ورقم البرج مطلوبان','error'); return; }
   { const _ig = csInsGateReason(); if (_ig) { showToast('⚠️ ' + _ig + ' أعد المحاولة قبل الحفظ.', 'error'); try { csInsCfgRefresh(); } catch (e) {} return; } }   // N25-R4i: لا حفظ مع قسم عوازل منطبق غير مهيّأ
@@ -1242,9 +1245,11 @@ async function saveRecord() {
   _saveRecBusyUntil = Date.now() + 2000;
   btn.disabled = true;
   let saved = false;
+  const _rc = ResumeDraft.ctx(), _rs = ResumeDraft.sigNow('insp');   // N25R59b: سياق الحساب وبصمة ما حُفظ فعلاً
   try {
     // v335-C4: لا POST/PATCH مباشر على inspections. التسجيل الدائم بالصندوق أولاً ثم الإرسال بعملية واحدة تُطبَّق على الحالة والسجل التاريخي معاً
     saved = editId ? await opsSaveEdit(d) : await opsSaveObservation(d);
+    if (saved === true) { try { ResumeDraft.saved('insp', _rs, _rc); } catch (e) {} }   // N25R59b: بعد نجاح التسجيل الدائم بطابور الجهاز فقط (فشل/منع = تبقى المسودة)
   } finally { btn.disabled = false; if (saved === false) _saveRecBusyUntil = 0; }
 }
 
@@ -1534,6 +1539,10 @@ function editRecordImpl(id) {
   const _origin = (typeof hubTakeEditOrigin === 'function') ? hubTakeEditOrigin(id) : null;   // v335-C6r12 (N19)
   window._editOrigin = null;
   editId = id; setFormData(r);
+  try {   // N25R59b: خط أساس التعديل = بصمة السجل المحدد بمعرّفه + هوية البرج الدائمة (تُجلب نسخته الحيّة بالخلفية)
+    // N25R59c: خط الأساس = إصدار السجل المعروض فعلاً (updated_at للنسخة التي فُتحت)، لا ما يُجلب لاحقاً من الخادم
+    window.__inspBase = { id: id, h: String(r.updated_at || r.created_at || ''), line: r.line_name, tower: String(r.tower_number), tid: r.tower_id || null };
+  } catch (e) {}
   document.getElementById('formTitle').textContent = '✏️ تعديل السجل';
   document.getElementById('saveBtn').textContent = '💾 حفظ التعديل';
   document.getElementById('cancelEditBtn').style.display = 'inline-block';

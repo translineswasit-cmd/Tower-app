@@ -307,7 +307,7 @@ function thFilterBar(st) {
 function thRender() {
   const body = document.getElementById('towerHistoryBody'), st = _thStore; if (!body || !st) return;
   const pend = thPendingInfo(st), kindOk = e => st.filter === 'all' || (st.filter === 'i' ? e.kind === 'observation' : e.kind === 'treatment');
-  let h = `<div class="form-card" style="margin-bottom:8px;border-right:4px solid #2E4057"><div style="font-weight:700;color:#1a2e4a">🗼 ${_e(st.line)} — برج ${_e(st.tower)}</div>
+  let h = `<div class="form-card" style="margin-bottom:8px;border-right:4px solid #2E4057"><div style="font-weight:700;color:#1a2e4a">🗼 ${_e(lineOfficialName(st.line))} — برج ${_e(st.tower)}</div>
     <div style="font-size:0.8rem;color:#2D3748;margin-top:4px">${_e(thCurrentStateLine(st))}</div>
     <div style="font-size:0.74rem;color:#7B341E;margin-top:4px">الأحداث أدناه لقطات تاريخية لما سُجّل، ولا تدل على أن عطلاً ما زال قائماً الآن.</div></div>`;
   if (st.ident && st.ident.mode === 'none') h += '<div class="empty-state" style="background:#FFFAF0;color:#7B341E;border-radius:8px;padding:10px;margin-bottom:8px" role="alert">لا يوجد برج فعّال بهذا الرقم في الخط بعد إعادة الترقيم — لا يُعرض تاريخ أي برج آخر بدلاً منه.</div>';
@@ -382,7 +382,7 @@ function thOpenImpl(line, tower) {
   pushLevel(towerHistBack);
   const dv = document.getElementById('towerDetailView'); if (dv) dv.style.display = 'none';
   document.getElementById('towerHistoryView').style.display = '';
-  document.getElementById('towerHistoryTitle').textContent = `📜 سجل البرج — ${line} — برج ${tower}`;
+  document.getElementById('towerHistoryTitle').textContent = `📜 سجل البرج — ${lineOfficialName(line)} — برج ${tower}`;
   const prev = _thStore; const st = thNewStore(line, tower, 'all', { mode: 'legacy', pending: true }); st.status = 'loading'; _thStore = st; window.scrollTo(0, 0);
   (async () => {   // N25-R5: تُحلّ الهوية أولاً (الدليل من الخادم أو المحفوظ) ثم تُبنى التيارات
     let id; try { id = await csHistIdent(line, tower); } catch (e) { id = { mode: 'unavailable' }; }
@@ -400,7 +400,7 @@ function towerHistOpenArchived(line, tid, retiredNum) {
   const dv = document.getElementById('towerDetailView'); if (dv) dv.style.display = 'none';
   const lv = document.getElementById('linesInfoView'); if (lv) lv.style.display = 'none';
   document.getElementById('towerHistoryView').style.display = '';
-  document.getElementById('towerHistoryTitle').textContent = `📜 سجل برج مؤرشف — ${line} — كان برقم ${retiredNum || '؟'} (هوية ${String(tid).slice(0, 8)})`;
+  document.getElementById('towerHistoryTitle').textContent = `📜 سجل برج مؤرشف — ${lineOfficialName(line)} — كان برقم ${retiredNum || '؟'} (هوية ${String(tid).slice(0, 8)})`;
   const st = thNewStore(line, retiredNum || '', 'all', { mode: 'id', tid: String(tid), rev: null, archived: true }); st.status = 'loading'; _thStore = st; window.scrollTo(0, 0);
   thRender(); thLoad(st, true);
 }

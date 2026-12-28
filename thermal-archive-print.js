@@ -26,7 +26,7 @@ async function printThermalArchiveImpl() {
       const date = g.date;
       g.lines.forEach(({ line, rows }) => {
         const ambient = rows[0].ambient_temp ?? '—';
-        const title = `🌡️ ${line} — ${date} (حرارة الجو: ${ambient}°C)`;
+        const title = `🌡️ ${lineOfficialName(line)} — ${date} (حرارة الجو: ${ambient}°C)`;
         const tableRows = rows.map(r => [
           (isHotRecord(r) ? '🔴 ' : '') + (r.point_label || '') + (csRowNote(r) ? ' (' + csRowNote(r) + ')' : ''),   // N25-R5
           thPlainTemp(r.r1), thPlainTemp(r.r2),

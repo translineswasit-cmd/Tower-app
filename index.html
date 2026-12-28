@@ -1746,6 +1746,7 @@ tbody tr:hover { background: #F7FAFC; }
 <script src="./app-meter.js"></script>
 <script src="./app-update.js"></script>
 <script src="./local-copy.js"></script>
+<script src="./resume.js"></script>
 <script>
 const LINE_VOLTAGE = {"واسط الحرارية - الامين رقم 1 400 ك.ف":400,"واسط الحرارية - الامين رقم 2 400 ك.ف":400,"واسط الحرارية - جنوب بغداد 400 ك.ف":400,"واسط - شطرة 400 ك.ف":400,"واسط - ميسان 400 ك.ف":400,"واسط - واسط الحرارية رقم 1 400 ك.ف":400,"واسط - واسط الحرارية رقم 2 400 ك.ف":400,"الكوت القديمة - جنوب الكوت 132 ك.ف":132,"الكوت القديمة - شيخ سعد 132 ك.ف":132,"جنوب الكوت - الدجيلي 132 ك.ف":132,"الحي - رفاعي 132 ك.ف":132,"دبوني - جصان (1+2) 132 ك.ف":132,"الدجيلي - الحي 132 ك.ف":132,"شمال الصويرة - الصويرة 132 ك.ف":132,"شمال الكوت - جنوب الكوت (1+2) 132 ك.ف":132,"شمال الكوت - شيخ سعد 132 ك.ف":132,"شمال غرب الكوت - الحي (1+2) 132 ك.ف":132,"عزيزية - شمال الصويرة 132 ك.ف":132,"عزيزية - صويرة 132 ك.ف":132,"واسط - حقل الاحدب 132 ك.ف":132,"واسط - دبوني 132 ك.ف":132,"واسط - الكوت القديمة 132 ك.ف":132,"واسط - شمال الكوت رقم 3 132 ك.ف":132,"واسط - شمال الكوت (1+2) 132 ك.ف":132,"واسط - شمال غرب الكوت (1+2) 132 ك.ف":132,"واسط - شيخ سعد 132 ك.ف":132,"واسط - مركز الكوت 132 ك.ف":132,"واسط - نعمانية (1+2) 132 ك.ف":132,"واسط - نعمانية رقم 3 132 ك.ف":132,"واسط الحرارية - عزيزية (1+2) 132 ك.ف":132,"واسط الحرارية - الدبوني 132 ك.ف":132,"واسط الحرارية - نعمانية 132 ك.ف":132,"الكوت القديمة - مركز الكوت 132 ك.ف":132};
 
@@ -3842,7 +3843,8 @@ document.addEventListener('DOMContentLoaded', () => {
           csLoadPersisted();
           enterApp();
           // إعادة تحقق مع الخادم: الدور والتفعيل يُؤخذان من قاعدة البيانات لا من التخزين المحلي
-          revalidateSession();
+          // N25R59 UX-RESUME-01: لا استرجاع للشاشة/المسودات إلا بعد التحقق من الحساب والصلاحية
+          Promise.resolve(revalidateSession()).catch(function () {}).then(function () { try { if (window.ResumeDraft) ResumeDraft.restore(); } catch (e) {} });
         }
       }
     } catch { showLogin(); }
@@ -3953,6 +3955,7 @@ async function doLogin() {
     currentUser = { id: user.id, username: user.username, full_name: user.full_name, role: user.role, department: user.department, phone: user.phone, can_manage_inventory: !!user.can_manage_inventory, _ts: Date.now() };
     localStorage.setItem(SESSION_KEY, JSON.stringify(currentUser));
     enterApp();
+    try { if (window.ResumeDraft) ResumeDraft.restore(); } catch (e) {}   // N25R59: مسودات نفس الحساب فقط (مفتاح لكل uid)
   } catch (e) {
     fail('⚠️ خطأ بالاتصال. تحقق من الإنترنت');
   }
@@ -3984,6 +3987,7 @@ function enterApp() {
 }
 
 function logout(skipServer) {
+  try { if (window.ResumeDraft) { ResumeDraft.persistNow(); ResumeDraft.disarm(); ResumeDraft.wipeUi(); } } catch (e) {}   // N25R59: آخر لقطة لحساب الخارج قبل مسح الهوية
   try { if (typeof gpsxLeave === 'function') gpsxLeave(); } catch (e) {} try { if (typeof tmapLeave === 'function') tmapLeave(); } catch (e) {}   // N25R58a: لا تبقى مسودات/دفعات/نقاط GPS الخاصة في الذاكرة بعد الخروج (التخزين المحلي لكل حساب يبقى مفصولاً)
   try { if (window.LCopy) window.LCopy.onLogout(); } catch (e) {}   // N25R50: النسخة تبقى مخزّنة لحسابها لكنها لا تُقرأ بلا جلسة نفس الحساب
   if (typeof memoSessionEnd === 'function') memoSessionEnd();   // معاينة المذكرة المفتوحة لا تبقى بعد الخروج
@@ -5683,7 +5687,7 @@ function renderActiveLinesTabs() {
     const isActive = ln === currentGridLine ? ' active' : '';
     const safe = String(ln).replace(/'/g,"\\'");
     return `<div class="line-tab${isActive}">
-      <span class="line-tab-name" onclick="switchToLineTab('${safe}')">${ln}</span>
+      <span class="line-tab-name" onclick="switchToLineTab('${safe}')">${lineOfficialName(ln)}</span>
       <button class="line-tab-end" onclick="endLineInspection('${safe}')">✅ إنهاء الكشف</button>
     </div>`;
   }).join('');
@@ -6411,7 +6415,7 @@ function tlocRenderPending() {
   items.forEach(e => {
     const rej = e.rejected ? `<div style="font-size:12px;color:#c0392b;background:#fdecea;border-radius:6px;padding:6px 8px;margin:4px 0">⛔ رفضها الخادم: ${esc(TLOC_MSG[e.rejected.code] || e.rejected.code)} — لن تُرسل تلقائياً</div>` : '';
     const st = e.rejected ? '' : `<div style="font-size:11px;color:#718096;margin:4px 0">⏳ معلّق — محفوظ على الجهاز فقط${e._lastError ? ' (آخر محاولة: ' + esc(e._lastError) + ')' : ''}؛ يُرسل تلقائياً بمعرّف طلب ثابت (مرة واحدة)</div>`;
-    h += `<div class="card" style="padding:10px;margin-bottom:6px;cursor:default"><div style="font-size:13px">📍 ${esc(e.line)} — برج ${esc(e.number)} — ${Number(e.lat).toFixed(6)}, ${Number(e.lon).toFixed(6)}${e.accuracy_m != null ? ' (±' + Math.round(e.accuracy_m) + ' م)' : ''}</div>${rej}${st}
+    h += `<div class="card" style="padding:10px;margin-bottom:6px;cursor:default"><div style="font-size:13px">📍 ${esc(lineOfficialName(e.line))} — برج ${esc(e.number)} — ${Number(e.lat).toFixed(6)}, ${Number(e.lon).toFixed(6)}${e.accuracy_m != null ? ' (±' + Math.round(e.accuracy_m) + ' م)' : ''}</div>${rej}${st}
       ${e.rejected ? `<button class="btn btn-sm" style="background:#2E4057;color:white;border:none" onclick="tlocRetry('${esc(e.request_id)}')">🔁 إعادة المحاولة</button> ` : ''}<button class="btn btn-sm" style="background:#e74c3c;color:white;border:none" onclick="tlocDiscard('${esc(e.request_id)}')">🗑️ إلغاء</button></div>`;
   });
   return h;
@@ -8468,7 +8472,7 @@ function renderTable() {
 
   tbody.innerHTML = pageRecords.map((r,i) => `
     <tr>
-      <td>${startIdx + i + 1}</td><td>${r.line_name||''}</td><td>${r.inspection_date||''}</td>
+      <td>${startIdx + i + 1}</td><td>${(lineOfficialName(r.line_name) || '')}</td><td>${r.inspection_date||''}</td>
       <td><strong>${r.tower_number||''}</strong></td>
       <td><span class="badge badge-gray">${r.tower_type||''}</span></td>
       <td>${r.created_by_name||'—'}</td>
@@ -9826,7 +9830,7 @@ function renderPendingSyncPage() {
     inspQ.forEach((rec, i) => {
       html += `<div class="dep-card" style="border-right-color:#F6C23E">
         <div class="dep-card-header">
-          <div class="dep-card-title">📡 ${rec.line_name||'—'} — برج ${rec.tower_number||'—'}</div>
+          <div class="dep-card-title">📡 ${(lineOfficialName(rec.line_name) || '—')} — برج ${rec.tower_number||'—'}</div>
           <div class="dep-card-meta">📅 ${rec.inspection_date||'—'}</div>
         </div>
         ${rec._lastError ? `<div style="font-size:0.72rem;color:#c0392b;background:#fdecea;border-radius:6px;padding:6px 8px;margin-top:6px;direction:ltr;text-align:left;word-break:break-all">⚠️ ${rec._lastError}</div>` : ''}
@@ -9844,7 +9848,7 @@ function renderPendingSyncPage() {
       if (!thqVisible(rec)) return;
       html += `<div class="dep-card" style="border-right-color:#F6C23E">
         <div class="dep-card-header">
-          <div class="dep-card-title"><img src="icon-thermal.png" style="width:15px;height:15px;vertical-align:middle"> ${rec.line_name||'—'} — ${rec.point_label||'—'}</div>
+          <div class="dep-card-title"><img src="icon-thermal.png" style="width:15px;height:15px;vertical-align:middle"> ${(lineOfficialName(rec.line_name) || '—')} — ${rec.point_label||'—'}</div>
           <div class="dep-card-meta">📅 ${rec.inspection_date||'—'} | أعلى قياس: ${rec.max_temp||'—'}°</div>
         </div>
         ${thqOwnerless(rec)
@@ -9867,7 +9871,7 @@ function renderPendingSyncPage() {
       const items = (rec.items_treated||[]).map(it => it.label).join('، ');
       html += `<div class="dep-card" style="border-right-color:#F6C23E">
         <div class="dep-card-header">
-          <div class="dep-card-title">🔧 ${rec.line_name||'—'} — برج ${rec.tower_number||'—'}</div>
+          <div class="dep-card-title">🔧 ${(lineOfficialName(rec.line_name) || '—')} — برج ${rec.tower_number||'—'}</div>
           <div class="dep-card-meta">📅 ${rec.treatment_date||'—'}</div>
         </div>
         <div style="font-size:0.82rem;color:#4A5568;margin-top:4px">${items||'—'}</div>
@@ -9884,7 +9888,7 @@ function renderPendingSyncPage() {
       if (!thqVisible(rec)) return;
       html += `<div class="dep-card" style="border-right-color:#F6C23E">
         <div class="dep-card-header">
-          <div class="dep-card-title">⚡ ${rec.line_name||'—'} — جهة ${rec.station_side||'—'}</div>
+          <div class="dep-card-title">⚡ ${(lineOfficialName(rec.line_name) || '—')} — جهة ${rec.station_side||'—'}</div>
           <div class="dep-card-meta">📅 ${rec.inspection_date||'—'} | أعلى قياس: ${rec.max_temp||'—'}°</div>
         </div>
         ${thqOwnerless(rec) ? `<div data-th-status="ownerless" style="font-size:12px;color:#7B5B00;background:#FFF5E1;border-radius:6px;padding:6px 8px;margin:6px 0">⚠️ قياس قديم بلا صاحب معروف — لن يُرسل تلقائياً ولا يُنسب لأحد. إن كان قياسك فاستلمه لحسابك صراحةً.</div>` : `<div data-th-status="pending" style="font-size:11px;color:#B7791F;margin:6px 0">📱 محفوظ على الجهاز فقط — لم يُؤكَّد بالخادم بعد</div>`}

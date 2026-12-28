@@ -117,12 +117,12 @@ function renderDepLanding() {
     if (r.fire) parts.push(`<span style="color:#C53030">🔥 حرائق: ${r.fire}</span>`);
     if (r.washing) parts.push(`<span style="color:#2B6CB0">💧 نظافة: ${r.washing}</span>`);
     return `<div class="form-card dep-line-row" data-dep-line="${esc(r.line)}" style="margin-bottom:10px;padding:14px;border-right:4px solid #FC4444"${open(r)}>
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><div style="font-weight:700;color:#1a2e4a;font-size:0.92rem">${esc(r.line)} 🔍</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><div style="font-weight:700;color:#1a2e4a;font-size:0.92rem">${esc(lineOfficialName(r.line))} 🔍</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">${chip('🔴 ' + r.towers + ' برج', '#FED7D7', '#822727')}${r.uninitialised ? chip('⚠️ ' + r.uninitialised + ' غير معروف', '#FEEBC8', '#7B341E') : ''}${r.incomplete ? chip(r.incomplete + ' غير مكتمل', '#EDF2F7', '#4A5568') : ''}</div></div>
       ${parts.length ? `<div style="margin-top:6px;font-size:0.74rem;font-weight:700;display:flex;gap:12px;flex-wrap:wrap">${parts.join('')}</div>` : ''}${r.known ? '' : '<div style="font-size:0.72rem;color:#7B341E;margin-top:4px">خط غير معرّف في التطبيق</div>'}</div>`;
   }).join('');
   if (unkOnly.length) html += `<div class="form-card" id="depUnknownStrip" style="margin-top:14px;padding:12px;border-right:4px solid #ED8936;background:#FFFAF0"><div style="font-weight:700;color:#7B341E;font-size:0.84rem">⚠️ خطوط فيها أبراج حالتها غير معروفة (لا تُعدّ سليمة ولا صفراً)</div>
-      <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">${unkOnly.map(r => `<div${open(r)} style="font-size:0.8rem;color:#4A5568;display:flex;justify-content:space-between;gap:8px"><span>${esc(r.line)}</span><span>${r.uninitialised} برج غير معروف</span></div>`).join('')}</div></div>`;
+      <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">${unkOnly.map(r => `<div${open(r)} style="font-size:0.8rem;color:#4A5568;display:flex;justify-content:space-between;gap:8px"><span>${esc(lineOfficialName(r.line))}</span><span>${r.uninitialised} برج غير معروف</span></div>`).join('')}</div></div>`;
   body.innerHTML = html;
 }
 
@@ -135,7 +135,7 @@ function renderDepLinesList(preliminary) {
     body.innerHTML = names.map(lineName => `
       <div class="form-card" style="margin-bottom:10px;padding:14px;border-right:4px solid #CBD5E0">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div style="font-weight:700;color:#1a2e4a;font-size:0.92rem">${lineName}</div>
+          <div style="font-weight:700;color:#1a2e4a;font-size:0.92rem">${lineOfficialName(lineName)}</div>
           <span style="background:#EDF2F7;color:#718096;padding:3px 12px;border-radius:20px;font-size:0.78rem">⏳ جاري الحساب...</span>
         </div>
       </div>`).join('');
@@ -171,7 +171,7 @@ function renderDepLinesList(preliminary) {
     if (notLoaded) {
       return `<div class="form-card" style="margin-bottom:10px;padding:14px;border-right:4px solid #CBD5E0;cursor:pointer" onclick="openDepLineTowers('${lineName.replace(/'/g,"\\'")}')">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div style="font-weight:700;color:#1a2e4a;font-size:0.92rem">${lineName} 🔍</div>
+          <div style="font-weight:700;color:#1a2e4a;font-size:0.92rem">${lineOfficialName(lineName)} 🔍</div>
           <span style="background:#EDF2F7;color:#4A5568;padding:3px 12px;border-radius:20px;font-size:0.78rem">لم يُقرأ بعد — اضغط للفتح</span>
         </div></div>`;
     }
@@ -192,7 +192,7 @@ function renderDepLinesList(preliminary) {
       : '';
     return `<div class="form-card" style="margin-bottom:10px;padding:14px;border-right:4px solid ${borderColor}"${clickable}>
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-        <div style="font-weight:700;color:#1a2e4a;font-size:0.92rem">${lineName}${count>0?' 🔍':''}</div>
+        <div style="font-weight:700;color:#1a2e4a;font-size:0.92rem">${lineOfficialName(lineName)}${count>0?' 🔍':''}</div>
         ${badge}
       </div>
       ${breakdown}
@@ -249,7 +249,7 @@ async function openDepLineTowers(lineName) {
   pushLevel(backToDepLinesList);
   document.getElementById('depLinesListView').style.display = 'none';
   document.getElementById('depLineTowersView').style.display = '';
-  document.getElementById('depLineTowersTitle').textContent = '🗼 أبراج خط ' + lineName + ' — المغادرات';
+  document.getElementById('depLineTowersTitle').textContent = '🗼 أبراج خط ' + lineOfficialName(lineName) + ' — المغادرات';
   depLineTowersCategoryFilter = null; // نبدأ من غير فلتر عند فتح خط جديد
   _depOpenLine = lineName; _depHeld = null;
   if (csLiveEnabled()) {
@@ -366,7 +366,7 @@ async function openDepTowerDetail(lineName, towerNum) {
   pushLevel(backToDepLineTowers);
   document.getElementById('depLineTowersView').style.display = 'none';
   document.getElementById('depTowerDetailView').style.display = '';
-  document.getElementById('depTowerDetailTitle').textContent = `🗼 ${lineName} — برج ${towerNum}`;
+  document.getElementById('depTowerDetailTitle').textContent = `🗼 ${lineOfficialName(lineName)} — برج ${towerNum}`;
   if (navigator.onLine) { try { await loadFullTowerRecord(lineName, towerNum); } catch(e) { console.warn('[tower-app] فشل تحميل السجل الكامل لتفاصيل برج المغادرة', e); } }
   renderDepTowerDetail(lineName, towerNum);
 }

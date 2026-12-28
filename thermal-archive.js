@@ -92,7 +92,7 @@ async function bulkDeleteThermal() {
       const telegrams = await tgRes.json();
       if (telegrams.length && confirm(`⚠️ يوجد ${telegrams.length} برقية عمل غير منفذة لخط "${lineOfficialName(lineName)}". حذفها أيضًا؟`)) {
         await Promise.all(telegrams.map(t => sbFetch(`work_telegrams?id=eq.${t.id}`, { method: 'DELETE' })));
-        showToast('🗑️ تم حذف برقيات العمل المرتبطة بخط ' + lineName);
+        showToast('🗑️ تم حذف برقيات العمل المرتبطة بخط ' + lineOfficialName(lineName));
       }
     } catch (e) { console.warn('[tower-app] فشل التحقق من برقيات العمل لخط', lineName, e); }
   }
@@ -221,7 +221,7 @@ function renderThermalArchive() {
     html += `<div class="thermal-archive-group"><div class="thermal-date-header">📅 ${g.date}</div>`;
     g.lines.forEach(({ line, rows }) => {
       const ambient = rows[0].ambient_temp ?? '—';
-      html += `<div class="thermal-line-header"><span>📡 ${line}</span><span>🌤️ حرارة الجو: ${ambient}°C — عدد النقاط: ${rows.length}</span></div>`;
+      html += `<div class="thermal-line-header"><span>📡 ${lineOfficialName(line)}</span><span>🌤️ حرارة الجو: ${ambient}°C — عدد النقاط: ${rows.length}</span></div>`;
       html += `<table class="thermal-points-table"><thead><tr>
         <th>النقطة</th><th>R1</th><th>R2</th><th>S1</th><th>S2</th><th>T1</th><th>T2</th><th>الموظف</th><th></th>
       </tr></thead><tbody>`;

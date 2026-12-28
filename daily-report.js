@@ -12,6 +12,7 @@ function showDailyReportHome() {
 }
 
 function startNewDailyReport() {
+  try { if (window.ResumeDraft) ResumeDraft.discard('dr'); } catch (e) {}   // N25R59: «تقرير جديد» طلب صريح
   resetDailyReportForm();
   switchDailyReportTab('new');
 }
@@ -89,7 +90,7 @@ const DR_FLAGS = [['visual', 'كشف بصري'], ['thermal', 'كشف حراري'
 function drPreviewHtml(rep) {
   const e = ArcUI.esc, rows = Array.isArray(rep.rows) ? rep.rows : [];
   if (!rows.length) return '<div class="pv-msg">لا توجد خطوط بهذا التقرير</div>';
-  return rows.map(r => `<div class="pv-card"><h4>📡 ${e(r.line_name)}</h4>
+  return rows.map(r => `<div class="pv-card"><h4>📡 ${e(lineOfficialName(r.line_name))}</h4>
     <div class="pv-kv"><span>الجهد: ${e(r.voltage || '—')} ك.ف</span><span>الطول: ${e(r.length || '—')} كم</span><span>السعة: ${e(r.capacity || '—')} MVA</span><span>أبراج الشد: ${e(r.tension_towers || '—')}</span></div>
     <div>${DR_FLAGS.map(([k, l]) => `<span class="pv-pill ${r[k] ? '' : 'off'}">${r[k] ? '●' : '○'} ${l}</span>`).join('')}</div>
     <div class="pv-kv" style="margin-top:6px"><span>طول المسار بصرياً: ${e(r.visual_length || '—')}</span><span>أبراج شد كُشفت حرارياً: ${e(r.thermal_towers || '—')}</span><span>حمل الخط MW: ${e(r.thermal_load || '—')}</span></div>
@@ -145,6 +146,7 @@ let _drStash = null;
 function editDailyReportFromPreview(rep, snap) {
   if (!rep || !drCanEdit()) return;
   try { syncDailyReportRowsFromDOM(); } catch (e) {}
+  try { window.__drBase = { id: rep.id, h: ResumeDraft._hash(JSON.stringify([rep.report_date, rep.rows])) }; } catch (e) {}   // N25R59
   _drStash = { rows: JSON.parse(JSON.stringify(dailyReportRows)), date: document.getElementById('dr_date').value, id: editingDailyReportId, shown: document.getElementById('dailyReportActions').style.display };
   _drReturn = snap; _drFromArchive = true;
   window.arcUiClosePv();
@@ -180,18 +182,24 @@ function drReturnToArchive() {
   switchDailyReportTab('archive');
 }
 
-function findLineInfo(lineName) {
+function findLineInfo(lineName, voltage) {
+  // N25R59a LINE-NAME-02: ربط بيانات بمطابقة تامة فقط (لا contains إطلاقاً). الاسم الرسمي ← مفتاحه بمطابقة حرفية؛ والجهد يحسم الخطوط المتشابهة.
   if (!lineName) return null;
-  const clean = lineName.trim().replace(/\s+/g, ' ');
-  // مطابقة تامة أولاً
-  let found = linesInfoCache.find(l => l.name === clean);
-  if (found) return found;
-  // مطابقة مرنة: تجاهل الفروق البسيطة بالمسافات
-  found = linesInfoCache.find(l => l.name.trim().replace(/\s+/g, ' ') === clean);
-  if (found) return found;
-  // مطابقة جزئية: يحتوي على نفس الكلمات
-  found = linesInfoCache.find(l => l.name.replace(/\s+/g,' ').includes(clean) || clean.includes(l.name.replace(/\s+/g,' ')));
-  return found || null;
+  const norm = x => String(x == null ? '' : x).trim().replace(/\s+/g, ' ');
+  const clean = norm(lineName), cache = Array.isArray(linesInfoCache) ? linesInfoCache : [];
+  const keyed = typeof lineKeyOf === 'function' ? norm(lineKeyOf(clean)) : clean;
+  const m = (n) => cache.filter(l => norm(l.name) === n);
+  const pick = (arr) => {
+    if (arr.length === 1) return arr[0];
+    const v = Number(voltage) || (/(?:^|\s)(400|132)\s*ك\.ف$/.exec(clean) || [])[1];
+    if (arr.length > 1 && v) { const f = arr.filter(l => Number(l.voltage) === Number(v)); if (f.length === 1) return f[0]; }
+    return null;
+  };
+  let r = pick(m(clean)); if (r) return r;
+  if (keyed !== clean) { r = pick(m(keyed)); if (r) return r; }
+  const sfx = /^(.*?)\s+(400|132)\s*ك\.ف$/.exec(clean);      // اسم + لاحقة جهد ← الاسم الأساسي بالجهد نفسه (مطابقة تامة للاسم والجهد)
+  if (sfx) { const b = norm(typeof lineKeyOf === 'function' ? lineKeyOf(sfx[1]) : sfx[1]); r = pick(m(b).filter(l => Number(l.voltage) === Number(sfx[2]))); if (r) return r; }
+  return null;
 }
 
 // N25-R25a: مفتاح برج خاص بالتقرير (لا يستعمل csGroupKey الذي يدمج بالرقم عند الصفر): tower_id عند وجوده، وإلا مفتاح قديم منفصل خط+رقم — لا يُدمج سجل قديم مع موثّق أبداً
@@ -470,7 +478,7 @@ function populateAddLineSelect() {
     .map(([key, g]) => `<option value="${key}">📦 ${g.label} (${g.lines.length} خطوط)</option>`).join('');
   sel.innerHTML = '<option value="">-- اختر خط أو مجموعة لإضافتها --</option>' +
     `<optgroup label="إضافة جماعية">${bulkOptions}</optgroup>` +
-    `<optgroup label="خط منفرد">${sortLineRows(linesInfoCache, l => l.name, l => l.voltage).map(l => `<option value="${l.name}">${l.name} (${l.voltage} ك.ف)</option>`).join('')}</optgroup>`;
+    `<optgroup label="خط منفرد">${sortLineRows(linesInfoCache, l => l.name, l => l.voltage).map(l => `<option value="${l.name}">${lineOfficialName(l.name)} (${l.voltage} ك.ف)</option>`).join('')}</optgroup>`;
 }
 
 function addBulkDailyReportLines(key) {
@@ -541,7 +549,7 @@ function renderDailyReportRows() {
   wrap.innerHTML = dailyReportRows.map((row, idx) => `
     <div class="dr-row-card">
       <div class="dr-row-head">
-        <div class="dr-row-title">📡 ${row.line_name}</div>
+        <div class="dr-row-title">📡 ${lineOfficialName(row.line_name)}</div>
         <button class="btn-sm btn-secondary" onclick="removeDailyReportLine(${idx})">✖ حذف</button>
       </div>
       <div class="dr-meta-grid">
@@ -579,50 +587,69 @@ function refreshWorkDetails(idx) {
 }
 
 async function saveDailyReport() {
+  const _rc = ResumeDraft.ctx();   // N25R59b: سياق الحساب لحظة بدء الحفظ
+  if (editingDailyReportId && !(await ResumeDraft.guard('dr'))) return;   // N25R59a
+  if (!ResumeDraft.valid(_rc)) return;
   syncDailyReportRowsFromDOM();
+  const _rs0 = ResumeDraft.sigNow('dr');
   const date = document.getElementById('dr_date').value;
   if (!date) { showToast('⚠️ اختر التاريخ أولاً', 'error'); return; }
   if (!dailyReportRows.length) { showToast('⚠️ لا توجد خطوط لحفظها', 'error'); return; }
+  // N25R59c: الحمولة تُثبَّت عند البدء (نسخة عميقة + التاريخ + المعرّف + اسم الكاتب)؛ لا شيء بعد أي await يقرأ حالة الواجهة/الحساب الحالية
+  const _rows = JSON.parse(JSON.stringify(dailyReportRows)), _editId = editingDailyReportId, _by = currentUser.full_name, _fromArch = _drFromArchive;
+  const live = () => ResumeDraft.valid(_rc);      // false بعد تبدّل الحساب/الجلسة/الدور: لا كتابة ولا تغيير واجهة
   try {
     // إذا كنا نعدّل تقريرًا مفتوحًا من الأرشيف، نحدّثه مباشرة بنفس السجل
-    if (editingDailyReportId) {
-      const res = await sbFetch(`daily_reports?id=eq.${editingDailyReportId}`, {
+    if (_editId) {
+      if (!live()) return;
+      const res = await sbFetch(`daily_reports?id=eq.${_editId}`, {
         method: 'PATCH',
-        body: JSON.stringify({ report_date: date, rows: dailyReportRows, created_by: currentUser.full_name })
+        body: JSON.stringify({ report_date: date, rows: _rows, created_by: _by })
       });
       if (!res.ok) await drSaveFail(res);
+      try { if (window.ResumeDraft) ResumeDraft.saved('dr', _rs0, _rc); } catch (e) {}
+      if (!live()) return;
       showToast('✅ تم تحديث التقرير المحفوظ');
       try { drPlanSuggestRender(); } catch (e) {}   // N25R56 PLAN-02: تحديث الاقتراحات بعد حفظ ناجح مؤكَّد
-      if (_drFromArchive) drReturnToArchive();      // N25R55: بعد حفظ تعديل فُتح من الأرشيف نعود لنفس الموضع
+      if (_fromArch) drReturnToArchive();      // N25R55: بعد حفظ تعديل فُتح من الأرشيف نعود لنفس الموضع
       return;
     }
 
     // تقرير جديد: نتحقق أولاً هل يوجد تقرير محفوظ بنفس التاريخ لتجنب التكرار
+    if (!live()) return;
     const checkRes = await sbFetch(`daily_reports?report_date=eq.${date}&select=id`);
+    if (!live()) return;      // تبدّل الحساب أثناء GET: لا POST/PATCH ولا confirm
     const existing = await checkRes.json();
+    if (!live()) return;
     if (existing.length) {
       const proceed = confirm('⚠️ يوجد تقرير محفوظ مسبقاً لهذا التاريخ. هل تريد استبداله بالبيانات الحالية؟');
+      if (!live()) return;
       if (!proceed) { showToast('ℹ️ تم إلغاء الحفظ', 'error'); return; }
       const res = await sbFetch(`daily_reports?id=eq.${existing[0].id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ report_date: date, rows: dailyReportRows, created_by: currentUser.full_name })
+        body: JSON.stringify({ report_date: date, rows: _rows, created_by: _by })
       });
       if (!res.ok) await drSaveFail(res);
+      try { if (window.ResumeDraft) ResumeDraft.saved('dr', _rs0, _rc); } catch (e) {}
+      if (!live()) return;
       editingDailyReportId = existing[0].id;
       showToast('✅ تم استبدال التقرير المحفوظ بنفس التاريخ');
       try { drPlanSuggestRender(); } catch (e) {}   // N25R56 PLAN-02: تحديث الاقتراحات بعد حفظ ناجح مؤكَّد
       return;
     }
 
+    if (!live()) return;
     const res = await sbFetch('daily_reports?on_conflict=client_uuid', {
       method: 'POST',
       headers:{'Prefer':'resolution=ignore-duplicates'},
-      body: JSON.stringify({ report_date: date, rows: dailyReportRows, created_by: currentUser.full_name, client_uuid: genUUID() })
+      body: JSON.stringify({ report_date: date, rows: _rows, created_by: _by, client_uuid: genUUID() })
     });
     if (!res.ok) await drSaveFail(res);
+    try { if (window.ResumeDraft) ResumeDraft.saved('dr', _rs0, _rc); } catch (e) {}
+    if (!live()) return;
     showToast('✅ تم حفظ وأرشفة التقرير اليومي');
     try { drPlanSuggestRender(); } catch (e) {}   // N25R56 PLAN-02: تحديث الاقتراحات بعد حفظ ناجح مؤكَّد
-  } catch (e) { showToast(e && e.pl090 ? '❌ لم يُحفظ التقرير: خادم المنهاج السنوي غير سليم التركيب فلا يمكن تسجيل الإنجاز بأمان. المسودة ما زالت أمامك — أبلغ المسؤول لإصلاح الخادم ثم أعد الحفظ' : e && e.pl089 ? '❌ لم يُحفظ التقرير: تعذّر تسجيل إنجاز المنهاج السنوي على الخادم، فأُلغي الحفظ كاملاً. المسودة ما زالت أمامك — أعد المحاولة، وإن تكرر أبلغ المسؤول' : '❌ تعذر حفظ التقرير', 'error'); }
+  } catch (e) { if (!live()) return; showToast(e && e.pl090 ? '❌ لم يُحفظ التقرير: خادم المنهاج السنوي غير سليم التركيب فلا يمكن تسجيل الإنجاز بأمان. المسودة ما زالت أمامك — أبلغ المسؤول لإصلاح الخادم ثم أعد الحفظ' : e && e.pl089 ? '❌ لم يُحفظ التقرير: تعذّر تسجيل إنجاز المنهاج السنوي على الخادم، فأُلغي الحفظ كاملاً. المسودة ما زالت أمامك — أعد المحاولة، وإن تكرر أبلغ المسؤول' : '❌ تعذر حفظ التقرير', 'error'); }
 }
 // N25R56 PLAN-02: فشل حفظ مرتبط بتسجيل إنجاز المنهاج (state=PL089) ⇒ رسالة مفهومة؛ المسودة تبقى ولا يُعلن نجاح
 async function drSaveFail(res) { let st = null; try { const j = await res.clone().json(); st = j && j.state; } catch (e) {} const er = new Error('save_failed'); er.pl089 = (st === 'PL089'); er.pl090 = (st === 'PL090'); throw er; }

@@ -142,6 +142,9 @@ function getWoDriverInfo() {
 }
 
 async function saveWorkOrder() {
+  const _rc = ResumeDraft.ctx();   // N25R59b
+  if (editingWorkOrderId && !docqIsLocal(editingWorkOrderId) && !(await ResumeDraft.guard('wo'))) return;   // N25R59a
+  const _rs0 = ResumeDraft.sigNow('wo');
   const date = document.getElementById('wo_date').value;
   const line = document.getElementById('wo_line').value;
   const workType = document.getElementById('wo_work_type').value;
@@ -181,6 +184,7 @@ async function saveWorkOrder() {
     showToast('⛔ رفضها الخادم — محفوظة على الجهاز للمراجعة', 'error');
     return;
   }
+  try { if (window.ResumeDraft) ResumeDraft.saved('wo', _rs0, _rc); } catch (e) {}   // N25R59a: محفوظة بالجهاز/مؤكَّدة؛ ما كُتب أثناء الإرسال يبقى مسودة
   const st = docqStatusHTML(r.state);
   showToast(r.state === 'confirmed' ? (wasEdit ? '✅ تم تحديث ورقة الواجب (مؤكَّد بالخادم)' : '✅ تم حفظ ورقة الواجب (مؤكَّد بالخادم)') : '📱 حُفظت على الجهاز فقط — لم تُؤكَّد بالخادم بعد');
   if (woSig() === sig0) { startNewWorkOrder(); setWoStatus(st); }      // لم تتغيّر الحقول أثناء الإرسال: تفريغ طبيعي
@@ -191,6 +195,7 @@ async function editWorkOrder(id) {
   const wo = woSearchResults.find(w => String(w.id) === String(id));
   if (!wo) return;
   editingWorkOrderId = wo._pending === 'create' ? docqLocalId(wo.client_uuid) : wo.id;
+  try { window.__woBase = (wo._pending || wo._rejected) ? null : { id: wo.id, h: ResumeDraft._stripHash(wo) }; } catch (e) {}   // N25R59a
   switchWorkOrderTab('new');
   document.getElementById('woCancelEditBtn').style.display = '';
   document.getElementById('wo_date').value = wo.work_date || '';

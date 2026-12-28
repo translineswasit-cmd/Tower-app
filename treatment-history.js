@@ -187,7 +187,7 @@ function histCardHtml(t) {
     const hasCircuit2 = !!(t.insulator_svg_r_2 || t.insulator_svg_s_2 || t.insulator_svg_t_2);
     return `<div class="dep-card" style="border-right-color:#48BB78">
       <div class="dep-card-header">
-        <div class="dep-card-title" style="overflow-wrap:anywhere">✅ ${escapeHtml(m.line)} — برج ${escapeHtml(m.tower)}</div>
+        <div class="dep-card-title" style="overflow-wrap:anywhere">✅ ${escapeHtml(lineOfficialName(m.line))} — برج ${escapeHtml(m.tower)}</div>
         <div class="dep-card-meta" style="overflow-wrap:anywhere">📅 ${escapeHtml(m.date)} | 👤 ${escapeHtml(m.by||'—')}</div>
         ${(function(){ const n = csRowNote(t); return n ? '<div class="dep-card-meta" style="overflow-wrap:anywhere;color:#7B341E">سُجّلت على الرقم ' + escapeHtml(t.tower_number) + ' — ' + escapeHtml(n) + '</div>' : ''; })()}
         ${(currentUser.role==='admin')?`<button class="btn-sm" style="background:#EBF0F5;color:#2E4057;border:1px solid #CBD5E0;border-radius:6px;padding:4px 10px;font-size:0.78rem;cursor:pointer;margin-left:6px" onclick="openTreatmentEditModal('${t.id}')">✏️ تعديل</button><button class="btn-sm btn-del" onclick="deleteTreatmentRecord('${t.id}')">🗑️ حذف</button>`:''}

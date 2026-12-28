@@ -293,9 +293,9 @@ async function deleteLineImpl(idx) {
   const target = { idx: line.idx, name: line.name, voltage: Number(line.voltage) || null };
   const key = _topoKeyFor(target.name, target.voltage);
   if (typeof LINES_DATA !== 'undefined' && (LINES_DATA[target.name] || LINES_DATA[target.name + ' ' + target.voltage + ' ك.ف'])) {
-    showToast('⛔ «' + target.name + '» خط مدمج في التطبيق: لا يُحذف من القوائم (يمكن تعديل بياناته فقط). الحذف للخطوط المُضافة من شاشة «إضافة خط».', 'error'); return;
+    showToast('⛔ «' + lineOfficialName(target.name) + '» خط مدمج في التطبيق: لا يُحذف من القوائم (يمكن تعديل بياناته فقط). الحذف للخطوط المُضافة من شاشة «إضافة خط».', 'error'); return;
   }
-  const fail = (msg) => showToast('⚠️ لم يُحذف الخط «' + target.name + '»: ' + msg, 'error');
+  const fail = (msg) => showToast('⚠️ لم يُحذف الخط «' + lineOfficialName(target.name) + '»: ' + msg, 'error');
   if (!navigator.onLine || !csLiveEnabled()) { fail('حذف الخط يُنفَّذ على الخادم بعملية واحدة ويحتاج اتصالاً — لم يتغيّر شيء'); return; }
   const info = { idx: target.idx };
   let prev;
@@ -332,7 +332,7 @@ async function deleteLineImpl(idx) {
       try { lineCfgPersist(); } catch (e) {}   // N25-R14: حذف خط مؤكَّد من الخادم
       try { await refreshLineConfiguration(); refreshInspectionLineSelect(); } catch (e) {}
       try { renderLinesInfo(); } catch (e) {}
-      showToast('🗑️ حُذف الخط «' + target.name + '» (أُرشف ' + (r.archived_towers || 0) + ' برج — السجلات محفوظة)');
+      showToast('🗑️ حُذف الخط «' + lineOfficialName(target.name) + '» (أُرشف ' + (r.archived_towers || 0) + ' برج — السجلات محفوظة)');
       return { ok: true };
     } });
 }
@@ -599,7 +599,7 @@ async function saveLineModal() {
   let configSaved = false;
   const report = (text) => {   // فشل: النافذة نفسها (إن بقيت) تحتفظ بمدخلاتها؛ غيرها يُذكر اسم الخط صراحةً
     const same = linesOpFormOpen(op);
-    showToast('⚠️ لم تُحفظ بيانات الخط' + (same ? '' : ' «' + snap.name + '»') + ': ' + text + (configSaved ? ' — إعدادات الدوائر/الأبراج حُفظت على الخادم أصلاً' + (same ? '؛ اضغط "حفظ" لإعادة محاولة بيانات الخط' : '') : '') + (same ? ' — بقيت المدخلات كما هي' : ''), 'error');
+    showToast('⚠️ لم تُحفظ بيانات الخط' + (same ? '' : ' «' + lineOfficialName(snap.name) + '»') + ': ' + text + (configSaved ? ' — إعدادات الدوائر/الأبراج حُفظت على الخادم أصلاً' + (same ? '؛ اضغط "حفظ" لإعادة محاولة بيانات الخط' : '') : '') + (same ? ' — بقيت المدخلات كما هي' : ''), 'error');
   };
   try {
     // 1) خط الأساس الموثوق قبل أي تعديل (إعدادات أو بيانات): فشل القراءة = لا شيء يُرسل والنموذج يبقى
@@ -686,7 +686,7 @@ async function saveLineModal() {
     const same = linesOpFormOpen(op);
     if (same) closeLineModal();
     renderLinesInfo();
-    showToast('تم حفظ بيانات الخط' + (same ? '' : ' «' + snap.name + '» (أُغلقت نافذته قبل وصول الرد)') + (snap.towers.length ? ` (${snap.towers.length} برج)` : ''));
+    showToast('تم حفظ بيانات الخط' + (same ? '' : ' «' + lineOfficialName(snap.name) + '» (أُغلقت نافذته قبل وصول الرد)') + (snap.towers.length ? ` (${snap.towers.length} برج)` : ''));
   } finally { linesOpEnd(op); }
 }
 
