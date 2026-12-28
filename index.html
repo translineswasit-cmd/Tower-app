@@ -5931,9 +5931,12 @@ const DOCQ_KINDS = {
 };
 
 const DOCQ_MSG = { 400: 'بيانات غير صالحة (رفضها الخادم)', 403: 'ما عندك صلاحية لهذا الإجراء (رفضها الخادم)', 404: 'السجل غير موجود بالخادم', 409: 'تعارض مع بيانات الخادم', record_missing: 'السجل المراد تعديله لم يعد موجوداً بالخادم', unconfirmed_update: 'لم يؤكّد الخادم تطبيق القيم (لم يُرجع السجل المعدَّل)',
+  year_change_requires_correction: 'لا يمكن تغيير سنة تاريخ مذكرة معتمدة بعدد سنوي تلقائياً — أعد التاريخ إلى سنته الأصلية؛ التصحيح بين السنوات إجراء صريح منفصل (محتوى المذكرة محفوظ على الجهاز)',
+  number_locked: 'العدد المعتمد مقفل: لا يتغير عدد مذكرة سنوية معتمدة ولا يتحوّل عدد قديم إلى سنوي — أعد العدد الأصلي (محتوى المذكرة محفوظ على الجهاز)',
+  annual_sequence_exhausted: 'بلغت سلسلة أعداد هذه السنة حدّها الأقصى فلا يمكن إصدار عدد جديد (محتوى المذكرة محفوظ على الجهاز)',
   server_update_needed: 'تعديل هذه المذكرة يحتاج تحديث الخادم (SQL87) — محتواها محفوظ على الجهاز وستُرسل تلقائياً بعد التحديث',
   number_retired: 'هذا الرقم اعتُمد سابقاً ثم حُذفت مذكرته ولا يُعاد استعماله — اختر رقماً آخر أو اتركه تلقائياً (محتوى المذكرة محفوظ على الجهاز)',
-  number_taken: 'رقم المذكرة مستخدم لمذكرة أخرى — غيّر الرقم أو اتركه تلقائياً (محتوى المذكرة محفوظ على الجهاز)', invalid_number: 'رقم المذكرة غير صالح (أرقام فقط، بلا أصفار بادئة)',
+  number_taken: 'رقم المذكرة مستخدم لمذكرة أخرى — غيّر الرقم أو اتركه تلقائياً (محتوى المذكرة محفوظ على الجهاز)', invalid_number: 'رقم المذكرة غير صالح (قبل ٢٠٢٧: أرقام فقط بلا أصفار بادئة؛ من ٢٠٢٧: بصيغة ٢/الرقم حسب سنة التاريخ)',
   invalid_layout: 'تنسيق المذكرة غير صالح عند الخادم (محتوى المذكرة محفوظ على الجهاز)', bad_column: 'الخادم لا يدعم حقلاً مرسلاً بعد (يلزم تطبيق SQL57 على الخادم أولاً) — المذكرة محفوظة على الجهاز' };
 
 let _docqRun = null, _docqAgain = false;      // تسلسل المزامنة: تشغيل واحد فقط؛ أي طلب أثناءه يُنتظر ثم يُعاد تمريره
@@ -6097,7 +6100,7 @@ async function docqSendMemo(e) {
   if (!out || out.stale) return { state: 'retry', code: 'session_changed' };
   if (out.net) return { state: 'retry', code: 'network' };
   if (out.code === 'not_found') return { state: 'rejected', code: 'record_missing' };
-  if (['number_taken', 'number_retired', 'invalid_number', 'forbidden', 'bad_request', 'bad_column', 'invalid', 'invalid_layout', 'constraint', 'conflict'].indexOf(out.code) >= 0) return { state: 'rejected', code: out.code };
+  if (['number_taken', 'number_retired', 'invalid_number', 'year_change_requires_correction', 'number_locked', 'annual_sequence_exhausted', 'forbidden', 'bad_request', 'bad_column', 'invalid', 'invalid_layout', 'constraint', 'conflict'].indexOf(out.code) >= 0) return { state: 'rejected', code: out.code };
   return { state: 'retry', code: out.code || 'failed' };
 }
 

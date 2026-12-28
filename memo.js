@@ -7,6 +7,8 @@ let editingMemoId = null;
 // حقل العدد قابل للتعديل: الفارغ في مذكرة جديدة = تلقائي (يحدده الخادم عند الحفظ ضمن قفل الترقيم)، وأي رقم مكتوب = طلب يدوي صريح.
 // الرقم المقترح المعروض قبل الحفظ ليس حجزاً ولا يتحول إلى رقم يدوي إلا إذا كتبه المستخدم بنفسه.
 let memoOfficialNumber = null;
+let memoOfficialYear = null;       // N25R57: سنة تاريخ المذكرة المؤكَّدة بالخادم (لتنبيه تغيير السنة)
+let _memoSugSeq = 0, _memoSugCode = null;
 let memoSuggestedNumber = null;
 let memoArchiveStale = { stale: false, at: null };
 
@@ -107,12 +109,12 @@ function memoDraftDirty() {
   try { const D = memoMD(); return !!(D.parasPlain(memoState.body).trim() || D.runsText(memoState.subject.r).trim()); } catch (e) { return true; }
 }
 function memoStashDraft() {
-  try { memoState.from = memoVal('memo_from'); _memoStash = { st: JSON.parse(JSON.stringify(memoState)), orig: memoOrig, id: editingMemoId, off: memoOfficialNumber, num: memoVal('memo_number'), date: memoVal('memo_date'), to: memoVal('memo_to'), scope: memoScope() }; } catch (e) { _memoStash = null; }
+  try { memoState.from = memoVal('memo_from'); _memoStash = { st: JSON.parse(JSON.stringify(memoState)), orig: memoOrig, id: editingMemoId, off: memoOfficialNumber, offY: memoOfficialYear, num: memoVal('memo_number'), date: memoVal('memo_date'), to: memoVal('memo_to'), scope: memoScope() }; } catch (e) { _memoStash = null; }
 }
 function memoRestoreStash() {      // يعيد المسودة إلى المحرر (يُستدعى عند فتح «مذكرة جديدة» والعرض ظاهر)
   const k = _memoStash; _memoStash = null;
   if (!k || k.scope !== memoScope()) return false;
-  editingMemoId = k.id; memoOfficialNumber = k.off;
+  editingMemoId = k.id; memoOfficialNumber = k.off; memoOfficialYear = k.offY == null ? null : k.offY;
   ensureMemoNumberUI();
   document.getElementById('memo_number').value = k.num; document.getElementById('memo_date').value = k.date; document.getElementById('memo_to').value = k.to;
   memoActiveCell = null; memoSelMode = false; memoSel = null;
@@ -318,14 +320,41 @@ function showMemoHome() {
 function memoDigits(v) {
   return String(v == null ? '' : v).replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 1632)).replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 1776)).trim();
 }
+// ===== N25R57: الترقيم السنوي (٢/الرقم) من تاريخ المذكرة =====
+// الخادم هو المرجع النهائي؛ هنا للعرض والتحقق الأولي فقط. البادئة «٢/» ثابتة. السنة من memo_date حصراً.
+const MEMO_ANNUAL_START = 2027;
+function memoYearOf(d) { const m = /^(\d{4})-\d{2}-\d{2}$/.exec(String(d || '')); return m ? parseInt(m[1], 10) : null; }
+function memoIsAnnualYear(y) { return y != null && y >= MEMO_ANNUAL_START; }
+function memoToAr(n) { return String(n).replace(/[0-9]/g, d => String.fromCharCode(1632 + parseInt(d, 10))); }
+function memoAnnualFmt(seq) { return '٢/' + memoToAr(seq); }       // الصيغة المخزَّنة والمعروضة
+// يحلّل «٢/١» بأي أرقام (عربية/فارسية/إنجليزية) وبفراغات/علامات اتجاه وشرطات مائلة بديلة؛ أو تسلسلاً عارياً. يعيد التسلسل (نص) أو null
+function memoAnnualSeq(v, allowBare) {
+  const t = memoDigits(String(v == null ? '' : v).replace(/[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069\s]+/g, '').replace(/[\u2044\u2215\uff0f\\]/g, '/'));
+  let m = /^2\/([1-9][0-9]{0,8})$/.exec(t); if (m) return m[1];
+  if (allowBare) { m = /^([1-9][0-9]{0,8})$/.exec(t); if (m) return m[1]; }
+  return null;
+}
+// مفتاح مقارنة موحّد: A:<تسلسل> للسنوي، وإلا الأرقام العارية (القديم)
+function memoNumKey(v) { const q = memoAnnualSeq(v, false); return q ? 'A:' + q : memoDigits(v); }
+function memoFieldIsOfficial() { return memoOfficialNumber !== null && memoNumKey(document.getElementById('memo_number').value) === memoNumKey(memoOfficialNumber); }
+function memoBdi(t) { return '<bdi dir="rtl">' + String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</bdi>'; }
 // نيّة العدد من حقل الشاشة: {mode:'auto'|'manual'|'keep', number?, error?}
 function memoNumberIntent() {
-  const v = memoDigits(document.getElementById('memo_number').value);
+  const raw = document.getElementById('memo_number').value, v = memoDigits(raw);
+  const y = memoYearOf(document.getElementById('memo_date').value), annual = memoIsAnnualYear(y);
   const existing = !!editingMemoId && memoOfficialNumber !== null;
   if (existing) {
-    if (v === String(memoOfficialNumber)) return { mode: 'keep' };
+    if (v !== '' && memoNumKey(raw) === memoNumKey(memoOfficialNumber)) return { mode: 'keep' };
     if (v === '') return { error: 'اكتب رقماً للمذكرة أو أعد رقمها الحالي ' + memoOfficialNumber };
+    if (memoAnnualSeq(memoOfficialNumber, false)) return { error: 'العدد السنوي المعتمد ' + memoOfficialNumber + ' مقفل ولا يُغيَّر — أعد كتابته كما هو' };      // N25R57a: لا تحرير للعدد السنوي المعتمد (لا فتح لإعادة استعماله)
+    if (memoAnnualSeq(raw, true) && memoAnnualSeq(raw, false)) return { error: 'لا يُحوَّل عدد قديم معتمد إلى عدد سنوي — التصحيح بين النظامين إجراء صريح منفصل' };
   } else if (v === '') return { mode: 'auto' };
+  if (annual) {
+    const q = memoAnnualSeq(raw, true);
+    if (!q) return { error: 'العدد لسنة ' + memoToAr(y) + ' بصيغة ٢/الرقم (مثل ٢/١)' };
+    return { mode: 'manual', number: memoAnnualFmt(q) };
+  }
+  if (memoAnnualSeq(raw, false)) return { error: 'صيغة ٢/الرقم تخص سنة ' + memoToAr(MEMO_ANNUAL_START) + ' وما بعدها — تاريخ المذكرة قبل ذلك' };
   if (!/^[1-9][0-9]{0,14}$/.test(v)) return { error: 'العدد أرقام فقط (بدون أصفار بادئة أو رموز)' };
   return { mode: 'manual', number: v };
 }
@@ -334,17 +363,33 @@ function memoUpdateNumberHint() {
   const it = memoNumberIntent();
   let h = '';
   if (it.error) h = '<span style="color:#c0392b">⚠️ ' + it.error + '</span>';
-  else if (it.mode === 'auto') h = '🔢 <b>تلقائي</b> — يُحدِّد الخادم العدد النهائي عند الحفظ' + (memoSuggestedNumber ? ' (المقترح الآن ' + memoSuggestedNumber + '، وليس محجوزاً)' : ' (يُحدَّد عند الاتصال)');
-  else if (it.mode === 'manual') h = '✍️ <b>عدد يدوي صريح: ' + it.number + '</b> — يُحفظ كما هو إن كان متاحاً، وإلا يُرفض بدون تغيير أي عدد آخر ' + '<a href="#" onclick="memoSetAuto();return false" style="margin-right:8px">↺ تلقائي</a>';
-  else h = '🔒 العدد الحالي <b>' + memoOfficialNumber + '</b> — يبقى كما هو مع تعديل المحتوى، غيّره هنا فقط إن أردت تغييراً صريحاً';
+  else if (it.mode === 'auto') h = '🔢 <b>تلقائي</b> — يُحدِّد الخادم العدد النهائي عند الحفظ' + (memoSuggestedNumber ? ' (المقترح الآن ' + memoBdi(memoSuggestedNumber) + '، وليس محجوزاً)' : (_memoSugCode === 'annual_sequence_exhausted' ? ' <span style="color:#c0392b">(بلغت سلسلة هذه السنة حدّها الأقصى — لا يمكن إصدار عدد جديد)</span>' : ' (يُحدَّد عند الاتصال)'));
+  else if (it.mode === 'manual') h = '✍️ <b>عدد يدوي صريح: ' + memoBdi(it.number) + '</b> — يُحفظ كما هو إن كان متاحاً، وإلا يُرفض بدون تغيير أي عدد آخر ' + '<a href="#" onclick="memoSetAuto();return false" style="margin-right:8px">↺ تلقائي</a>';
+  else if (memoOfficialYear != null && memoOfficialNumber !== null && (memoAnnualSeq(memoOfficialNumber, false) ? memoYearOf(document.getElementById('memo_date').value) !== memoOfficialYear : memoIsAnnualYear(memoYearOf(document.getElementById('memo_date').value)) !== memoIsAnnualYear(memoOfficialYear)))
+    h = '<span style="color:#c0392b">⚠️ العدد الحالي ' + memoBdi(memoOfficialNumber) + ' يخص سنة ' + memoToAr(memoOfficialYear) + ' — تغيير تاريخ المذكرة إلى سنة/نظام ترقيم آخر لا يغيّر العدد تلقائياً ولن يقبله الخادم؛ أعد التاريخ إلى سنته (التصحيح بين السنوات إجراء صريح منفصل)</span>';
+  else h = '🔒 العدد الحالي <b>' + memoBdi(memoOfficialNumber) + '</b> — يبقى كما هو مع تعديل المحتوى، غيّره هنا فقط إن أردت تغييراً صريحاً';
   el.style.color = '#4A5568'; el.innerHTML = h;
 }
 function memoSetAuto() { const f = document.getElementById('memo_number'); f.value = (editingMemoId && memoOfficialNumber !== null) ? String(memoOfficialNumber) : ''; memoUpdateNumberHint(); }
+// تغيّر التاريخ: يُعاد حساب الاقتراح فوراً (بلا حجز) ولا يُمسّ عدد مؤكَّد
+function memoOnDateChange() {
+  const f = document.getElementById('memo_number'); if (f) f.setAttribute('inputmode', memoIsAnnualYear(memoYearOf(document.getElementById('memo_date').value)) ? 'text' : 'numeric');
+  memoUpdateNumberHint(); memoRefreshSuggestion();
+}
+async function memoRefreshSuggestion() {
+  if (editingMemoId && memoOfficialNumber !== null) return;
+  const my = ++_memoSugSeq, date = document.getElementById('memo_date').value;
+  memoSuggestedNumber = null; memoUpdateNumberHint();
+  _memoSugCode = null; const sug = await generateNextMemoNumber(date);
+  if (my !== _memoSugSeq || document.getElementById('memo_date').value !== date) return;      // ردّ متأخر لتاريخ سابق: يُهمَل
+  memoSuggestedNumber = sug; if (!(editingMemoId && memoOfficialNumber !== null)) memoUpdateNumberHint();
+}
 function memoSetStatus(html) { const el = document.getElementById('memoSaveStatus'); if (el) el.innerHTML = html || ''; }
 function ensureMemoNumberUI() {
   const f = document.getElementById('memo_number');
   f.readOnly = false; f.setAttribute('inputmode', 'numeric'); f.setAttribute('autocomplete', 'off');
   f.oninput = memoUpdateNumberHint;
+  const dt = document.getElementById('memo_date'); if (dt) { dt.onchange = memoOnDateChange; dt.oninput = memoOnDateChange; }
   if (!document.getElementById('memoNumberHint')) {
     const h = document.createElement('div'); h.id = 'memoNumberHint'; h.style.cssText = 'font-size:0.74rem;margin-top:4px;line-height:1.6';
     f.parentNode.appendChild(h);
@@ -358,7 +403,7 @@ function ensureMemoNumberUI() {
 function memoGuardOfficialOutput() {
   const v = memoDigits(document.getElementById('memo_number').value);
   if (memoOfficialNumber === null) { showToast('⚠️ العدد لم يُحدَّد بعد — احفظ المذكرة (والعدد يُحدَّد بالخادم عند توفر الاتصال) ثم اطبع/صدّر', 'error'); return false; }
-  if (v !== String(memoOfficialNumber)) { showToast('⚠️ غيّرت العدد ولم يُحفظ التغيير بعد — احفظ أولاً ليُؤكَّد العدد', 'error'); return false; }
+  if (!memoFieldIsOfficial()) { showToast('⚠️ غيّرت العدد ولم يُحفظ التغيير بعد — احفظ أولاً ليُؤكَّد العدد', 'error'); return false; }
   return true;
 }
 
@@ -367,17 +412,15 @@ async function showMemoNew() {
   document.getElementById('memoHomeView').style.display = 'none';
   document.getElementById('memoNewView').style.display = 'block';
   document.getElementById('memoArchiveView').style.display = 'none';
-  if (_memoStash && memoRestoreStash()) { showToast('📝 استُعيدت مسودتك غير المحفوظة'); memoSuggestedNumber = null; memoUpdateNumberHint(); memoSuggestedNumber = await generateNextMemoNumber(); if (!editingMemoId) memoUpdateNumberHint(); return; }
-  editingMemoId = null; memoOfficialNumber = null;       // «مذكرة جديدة» تبدأ مذكرة جديدة دائماً (سابقاً: يبقى معرّف التعديل السابق)
+  if (_memoStash && memoRestoreStash()) { showToast('📝 استُعيدت مسودتك غير المحفوظة'); memoOnDateChange(); return; }
+  editingMemoId = null; memoOfficialNumber = null; memoOfficialYear = null;       // «مذكرة جديدة» تبدأ مذكرة جديدة دائماً (سابقاً: يبقى معرّف التعديل السابق)
   document.getElementById('memo_date').value = new Date().toISOString().split('T')[0];
   ensureMemoNumberUI(); memoSetStatus('');
   document.getElementById('memo_number').value = '';
   document.getElementById('memo_to').value = 'الى / السيـد المـديـر الـمحتـرم...';
   memoActiveCell = null; memoSelMode = false; memoSel = null;
   memoSetState(memoMD().newState(), null); memoMarkClean();
-  memoSuggestedNumber = null; memoUpdateNumberHint();
-  memoSuggestedNumber = await generateNextMemoNumber();     // اقتراح فقط، يُعرض ولا يُحجز ولا يُملأ بالحقل
-  if (!editingMemoId) memoUpdateNumberHint();
+  memoOnDateChange();      // اقتراح فقط حسب التاريخ، يُعرض ولا يُحجز ولا يُملأ بالحقل
 }
 
 function showMemoArchive() {
@@ -393,8 +436,16 @@ function showMemoArchive() {
 let _memoReturn = null, _memoArchSeq = 0;
 
 // اقتراح العدد التالي (أعلى عدد صالح محفوظ + 1) — للعرض فقط وليس حجزاً. null عند أي فشل/أوفلاين (لا رقم وهمي).
-async function generateNextMemoNumber() {
+async function generateNextMemoNumber(date) {
   try {
+    const d = date != null ? date : document.getElementById('memo_date').value, y = memoYearOf(d);
+    if (y != null) {
+      const o = await csCall('app_memo_info_y', { p_date: d });
+      if (o && o.ok === true && o.next != null) return String(o.next_display != null ? o.next_display : (o.scheme === 'annual' ? memoAnnualFmt(o.next) : o.next));
+      if (o && o.ok === false && o.code === 'annual_sequence_exhausted') { _memoSugCode = o.code; return null; }
+      if (o && o.ok === false && o.code === 'http_404' && !memoIsAnnualYear(y)) { /* خادم بلا SQL92: الطريق القديم للسنوات القديمة */ }
+      else return null;      // بلا اتصال/رفض، أو سنة سنوية بخادم قديم: لا رقم مقترح (لا رقم وهمي)
+    }
     const out = await csCall('app_memo_info');
     if (out && out.ok === true && out.next != null) return String(out.next);
   } catch (e) {}
@@ -438,7 +489,7 @@ async function saveMemo() {
   if (payload.layout && JSON.stringify(payload.layout).length > 250000) { showToast('⚠️ المذكرة أطول من الحد المسموح للتنسيق (≈250 ألف حرف مع التنسيق) — اختصرها أو قسّمها', 'error'); return; }
   if (intent.mode === 'manual') payload.memo_number = intent.number;
   // القيم كاملة + الهوية + نيّة العدد تُحفظ على الجهاز أولاً؛ فشل الحفظ = لا إرسال وتبقى الحقول. الهوية الدائمة تُثبَّت فوراً (حفظ ثانٍ يدمج بنفس المذكرة).
-  const sentDigits = memoDigits(document.getElementById('memo_number').value), sigAtSave = memoSig();
+  const sentKey = memoNumKey(document.getElementById('memo_number').value), sigAtSave = memoSig();
   let myRef = null;
   const r = await docqSubmit('memo', editingMemoId, payload, (ref) => { myRef = ref; editingMemoId = ref; });
   if (!r.ok) {
@@ -454,9 +505,10 @@ async function saveMemo() {
   if (r.state === 'confirmed' && r.row) {
     const _wasClean = memoSig() === sigAtSave;          // لم يعدّل المستخدم شيئاً أثناء الإرسال: تحديث خانة العدد الرسمي ليس مسودة
     memoOfficialNumber = r.row.memo_number == null ? '' : String(r.row.memo_number);
-    if (memoDigits(document.getElementById('memo_number').value) === sentDigits) document.getElementById('memo_number').value = memoOfficialNumber;     // لم يغيّره المستخدم أثناء الإرسال
+    memoOfficialYear = memoYearOf(r.row.memo_date) || memoYearOf(date);
+    if (memoNumKey(document.getElementById('memo_number').value) === sentKey) document.getElementById('memo_number').value = memoOfficialNumber;     // لم يغيّره المستخدم أثناء الإرسال
     if (_wasClean) memoMarkClean();
-    memoSetStatus(docqStatusHTML('confirmed') + ' — العدد: <b>' + memoOfficialNumber + '</b>');
+    memoSetStatus(docqStatusHTML('confirmed') + ' — العدد: <b>' + memoBdi(memoOfficialNumber) + '</b>');
     showToast('✅ ' + (intent.mode === 'auto' ? 'تم حفظ المذكرة بالأرشيف — العدد ' + memoOfficialNumber : 'تم حفظ المذكرة بالأرشيف'));
   } else if (r.state === 'rejected') {
     memoSetStatus(docqStatusHTML('rejected', r.code));
@@ -486,7 +538,7 @@ function renderMemoCards(list, searching = false) {
       return `
         <div class="dep-card-header">
           <div class="dep-card-title">📝 ${String(preview).replace(/</g, '&lt;')}</div>
-          <div class="dep-card-meta">🔢 العدد: ${String(num).replace(/</g, '&lt;')} | 📅 ${String(m.memo_date == null ? '' : m.memo_date).replace(/</g, '&lt;')} | 👤 ${String(m.created_by || '—').replace(/</g, '&lt;')}</div>
+          <div class="dep-card-meta">🔢 العدد: ${memoBdi(num)} | 📅 ${String(m.memo_date == null ? '' : m.memo_date).replace(/</g, '&lt;')} | 👤 ${String(m.created_by || '—').replace(/</g, '&lt;')}</div>
           ${badge ? '<div style="font-size:12px;margin-top:4px">' + badge + '</div>' : ''}
         </div>`;
     }
@@ -502,8 +554,8 @@ function filterMemoArchive(q) {
   const key = terms.join(' ');
   const hits = _memoBodyHits.key === key ? _memoBodyHits.map : {};
   const filtered = memoArchiveCache.filter(m => {
-    const hay = [m.subject || '', m.content || '', m.memo_number || '', m.memo_to || '', m.memo_date || ''].join(' ').toLowerCase();
-    return terms.every(t => hay.includes(t) || (hits[t] && hits[t].has(String(m.id))));
+    const hay = [m.subject || '', m.content || '', m.memo_number || '', memoDigits(m.memo_number || ''), m.memo_to || '', m.memo_date || ''].join(' ').toLowerCase();
+    return terms.every(t => hay.includes(t) || hay.includes(memoDigits(t)) || (hits[t] && hits[t].has(String(m.id))));
   });
   renderMemoCards(filtered, true);
   if (_memoBodyHits.key !== key) {
@@ -555,7 +607,7 @@ async function renderMemoArchive(keepSearch, snap) {
 // تحميل سجل المذكرة (الخادم + أي تعديل معلّق محفوظ على الجهاز). يرمي عند الفشل؛ يُرجع null إن لم تُوجد.
 async function memoLoadRecord(id) {
   const pend = docqEntries('memo').find(e => docqMatch(e, 'memo', id) && (!currentUser || String(e.uid) === String(currentUser.id)));
-  let m = null, official = null, wantNumber = null;
+  let m = null, official = null, wantNumber = null, officialDate = null;
   if (docqIsLocal(id)) {
     if (!pend) return null;
     m = Object.assign({}, pend.payload, { id });
@@ -575,13 +627,13 @@ async function memoLoadRecord(id) {
       base = Object.assign({}, docqCacheGet('memo').rows.find(x => String(x.id) === String(id)) || { id });
     }
     m = Object.assign({}, base, pend ? pend.payload : {});     // حمولة قديمة بلا layout لا تمحو layout المخزَّن: يُصالَح نصها مع التنسيق (stateFromLayout)
-    official = base.memo_number == null ? (base.memo_number === undefined ? null : '') : String(base.memo_number);
+    official = base.memo_number == null ? (base.memo_number === undefined ? null : '') : String(base.memo_number); officialDate = base.memo_date || null;
     if (pend && pend.payload.number_mode === 'manual') wantNumber = pend.payload.memo_number;
   }
   const D = memoMD();
   let st = m.layout ? D.stateFromLayout(m.layout, m) : null;
   if (!st) st = D.legacyState(m);
-  return { id, m, pend, official, wantNumber, st };
+  return { id, m, pend, official, wantNumber, st, officialDate };
 }
 const memoCanEdit = () => !!currentUser && (currentUser.role === 'admin' || currentUser.role === 'supervisor');   // نفس شرط الخادم (app_memo_save)
 let memoPvSeq = 0, memoPvRec = null, memoPvScope = '';
@@ -730,7 +782,7 @@ function memoEnterEdit(rec) {
   try {
     const { id, m, pend, official, wantNumber, st } = rec;
     editingMemoId = docqIsLocal(id) ? id : (m.id != null ? m.id : id);
-    memoOfficialNumber = official;
+    memoOfficialNumber = official; memoOfficialYear = memoYearOf(rec.officialDate);
     document.getElementById('memoHomeView').style.display = 'none';
     document.getElementById('memoNewView').style.display = 'block';
     document.getElementById('memoArchiveView').style.display = 'none';
@@ -766,7 +818,7 @@ function memoFontFailMsg(e) { return '❌ تعذّر تحميل الخط (' + (e
 function memoCloseEditorPreview() { memoOvUnmount(document.getElementById('memoPreviewOv')); }
 async function previewMemo() {
   if (!memoState) return;
-  const official = memoOfficialNumber !== null && memoDigits(document.getElementById('memo_number').value) === String(memoOfficialNumber);
+  const official = memoFieldIsOfficial();
   showToast('⏳ جاري تحضير المعاينة...');
   const sc = memoScope();
   try {

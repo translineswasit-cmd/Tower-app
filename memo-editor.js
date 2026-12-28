@@ -187,15 +187,19 @@
       this.el = el; this.cfg = cfg; this.undo = []; this.redo = []; this.burst = false; this.composing = false;
       el.setAttribute('contenteditable', 'true'); el.setAttribute('dir', 'rtl'); el.setAttribute('role', 'textbox'); el.setAttribute('aria-multiline', cfg.single ? 'false' : 'true');
       el.setAttribute('autocapitalize', 'off'); el.setAttribute('autocorrect', 'off'); el.spellcheck = false;
-      el.addEventListener('beforeinput', e => this.before(e));
-      el.addEventListener('input', () => this.input());
-      el.addEventListener('compositionstart', () => { this.composing = true; });
-      el.addEventListener('compositionend', () => { this.composing = false; this.input(); });
-      el.addEventListener('paste', e => this.paste(e));
-      el.addEventListener('drop', e => e.preventDefault());
-      el.addEventListener('dragover', e => e.preventDefault());
-      el.addEventListener('focus', () => this.activate());
-      el.addEventListener('blur', () => { if (!this.composing) this.draw(); });
+      // N25R57: نسخة Ed واحدة نشطة لكل عنصر؛ كل مستمع يُسجَّل بمرجعه ليُزال في destroy() (لا تراكم عند إعادة التركيب)
+      if (el.__memoEd && el.__memoEd !== this) el.__memoEd.destroy();
+      el.__memoEd = this; this.dead = false; this._pg = false; this._pgDup = false; this._pgCaret = 0; this._ls = [];
+      const on = (type, fn) => { el.addEventListener(type, fn); this._ls.push([type, fn]); };
+      on('beforeinput', e => { if (!this.dead) this.before(e); });
+      on('input', () => { if (!this.dead) this.input(); });
+      on('compositionstart', () => { if (!this.dead) this.composing = true; });
+      on('compositionend', () => { if (this.dead) return; this.composing = false; this.input(); });
+      on('paste', e => { if (!this.dead) this.paste(e); });
+      on('drop', e => e.preventDefault());
+      on('dragover', e => e.preventDefault());
+      on('focus', () => { if (!this.dead) this.activate(); });
+      on('blur', () => { if (!this.dead && !this.composing) this.draw(); });
       editors.add(this); this.draw();
     }
     paras() { return this.cfg.getParas(); }
@@ -214,11 +218,14 @@
     sel() { return selOf(this) || (lastSel.ed === this ? { s: lastSel.s, e: lastSel.e } : { s: 0, e: 0 }); }
     input() {
       if (this.composing) return;
+      this._pg = false; clearTimeout(this._pgt); clearTimeout(this._pgdt);
+      if (this._pgDup) { this._pgDup = false; this.draw(this._pgCaret); return; }     // المتصفح أدرج اللصقة أصلياً بعد أن أدرجناها نحن (beforeinput غير قابل للإلغاء): أعد رسم النموذج وأسقط النسخة المكررة من DOM
       if (!this.burst) { this.snap(); this.burst = true; clearTimeout(this._bt); this._bt = setTimeout(() => { this.burst = false; }, 1200); }
       let ps = readParas(this.el);
       if (this.cfg.single) { ps = [D.mkLine([].concat(...ps.map((p, i) => (i ? [{ t: '\n' }] : []).concat(p.r))), ps[0] && ps[0].a)]; }
       this.cfg.setParas(ps);
       this.el.classList.toggle('is-empty', ps.length === 1 && !ps[0].r.length);
+      if (this._nat) { this._nat = false; clearTimeout(this._natt); const sl = selOf(this); this.draw(sl ? sl.s : undefined); }      // لصق أصلي من المتصفح (بلا نص مقروء): أعد رسم DOM من النموذج المنقّى — لا يبقى HTML/صور غريبة
       this.cfg.onChange && this.cfg.onChange(this); if (bar) bar.refresh();
     }
     insert(text, soft) {
@@ -229,6 +236,7 @@
     }
     before(e) {
       const t = e.inputType;
+      if (t !== 'insertFromPaste') { this._pgDup = false; clearTimeout(this._pgdt); }       // علامة التكرار تخص لصقة واحدة فقط؛ لا تُسقط كتابة/لصقة مستقلة تالية
       if (this.cfg.noBreak && (t === 'insertParagraph' || t === 'insertLineBreak')) { e.preventDefault(); return; }
       if (t === 'insertParagraph') { e.preventDefault(); this.insert('\n', this.cfg.single); }
       else if (t === 'insertLineBreak') { e.preventDefault(); this.insert('\n', true); }
@@ -237,16 +245,35 @@
       else if (/^format/.test(t)) e.preventDefault();                        // لا شطب/تسطير/ألوان…
       else if (t === 'historyUndo') { e.preventDefault(); this.doUndo(); }
       else if (t === 'historyRedo') { e.preventDefault(); this.doRedo(); }
-      else if (t === 'insertFromPaste' || t === 'insertFromDrop' || t === 'insertFromYank') { e.preventDefault(); const dt = e.dataTransfer; if (dt) this.insert(dt.getData('text/plain') || ''); }
+      else if (t === 'insertFromPaste' || t === 'insertFromDrop' || t === 'insertFromYank') {
+        if (t === 'insertFromPaste' && this._pg) {            // نفس فعل اللصق أُدرج في حدث paste: لا إدراج ثانٍ
+          this._pg = false; clearTimeout(this._pgt);
+          if (e.cancelable) e.preventDefault(); else { this._pgDup = true; clearTimeout(this._pgdt); this._pgdt = setTimeout(() => { this._pgDup = false; }, 60); }      // يزول وحده إن لم يتبعه input (لا يبقى فيُسقط إدخالاً لاحقاً)
+          return;
+        }
+        const dt = e.dataTransfer, txt = dt ? (dt.getData('text/plain') || '') : '';
+        if (t !== 'insertFromPaste') { e.preventDefault(); if (txt) this.insert(txt); return; }     // سحب/إفلات: كما كان
+        if (!e.cancelable || !txt) { this._nat = true; clearTimeout(this._natt); this._natt = setTimeout(() => { this._nat = false; }, 0); return; }      // لا نص قابل للقراءة أو لا يمكن الإلغاء: يُترك الإدراج للمتصفح ويلتقطه input() — إدراج واحد فقط، ثم يُعاد الرسم من النموذج المنقّى
+        e.preventDefault(); this.insert(txt);
+      }
     }
     paste(e) {
+      const cd = e.clipboardData || window.clipboardData; const txt = cd ? cd.getData('text/plain') : '';
+      if (e.cancelable === false || !txt) { this._nat = true; clearTimeout(this._natt); this._natt = setTimeout(() => { this._nat = false; }, 0); return; }      // لا يمكن منع الإدراج الأصلي أو لا نص مقروء (iOS قد يحجب clipboardData): يتولاه المتصفح ثم input() فتُعاد الصياغة من النموذج المنقّى — لا يُمنع اللصق
       e.preventDefault();
-      const cd = e.clipboardData || window.clipboardData; let txt = cd ? cd.getData('text/plain') : '';
-      if (txt) this.insert(String(txt).replace(/ /g, ' '));
+      this._pg = true; clearTimeout(this._pgt); this._pgt = setTimeout(() => { this._pg = false; }, 0);   // يُستهلك في beforeinput التابع لنفس اللصقة إن وُجد؛ لا يمنع لصقة متعمدة لاحقة (حدث مستقل)
+      this.insert(String(txt).replace(/\u00a0/g, ' '));
+      this._pgCaret = this.sel().s;
     }
     doUndo() { if (!this.undo.length) return; this.redo.push(clone(this.paras())); const ps = this.undo.pop(); this.cfg.setParas(ps); this.draw(flatLen(ps)); this.cfg.onChange && this.cfg.onChange(this); bar && bar.refresh(); }
     doRedo() { if (!this.redo.length) return; this.undo.push(clone(this.paras())); const ps = this.redo.pop(); this.cfg.setParas(ps); this.draw(flatLen(ps)); this.cfg.onChange && this.cfg.onChange(this); bar && bar.refresh(); }
-    destroy() { editors.delete(this); if (active === this) active = null; }
+    destroy() {
+      if (this.dead) return; this.dead = true;
+      (this._ls || []).forEach(l => this.el.removeEventListener(l[0], l[1])); this._ls = [];
+      clearTimeout(this._bt); clearTimeout(this._pgt); clearTimeout(this._pgdt); clearTimeout(this._natt); this._nat = false; this.burst = false; this.composing = false; this._pg = false; this._pgDup = false;
+      if (this.el.__memoEd === this) this.el.__memoEd = null;
+      editors.delete(this); if (active === this) active = null; if (lastSel.ed === this) lastSel = { ed: null, s: 0, e: 0 };
+    }
   }
   document.addEventListener('selectionchange', () => {
     const sel = window.getSelection(); if (!sel || !sel.anchorNode) return;

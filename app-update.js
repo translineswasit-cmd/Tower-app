@@ -6,7 +6,7 @@
    ملاحظة صيانة: APP_BUILD يجب أن يساوي CACHE_NAME في service-worker.js حرفياً (يتحقق منه اختبار الحزمة). */
 (function (root) {
   'use strict';
-  var APP_BUILD = 'tower-app-v335-C6r137-N25R56plan2b1';
+  var APP_BUILD = 'tower-app-v335-C6r139-N25R57a';
   var SW_URL = 'service-worker.js', K_LAST = 'tower_update_last', K_CHK = 'tower_update_checked';
   var st = { phase: 'idle', cur: APP_BUILD, next: null, reason: '', busy: false };
   var $ = function (id) { return document.getElementById(id); };
