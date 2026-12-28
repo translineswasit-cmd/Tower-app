@@ -50,31 +50,63 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 const OV = () => S.draft || S.pub || EMPTY_OV();
 
 // ---------- IndexedDB (gpsx_v2) ----------
-function dbOpen() { return new Promise((res, rej) => { const q = indexedDB.open(DB_NAME, 1); q.onupgradeneeded = () => { const d = q.result; d.createObjectStore('kv', { keyPath: 'k' }); d.createObjectStore('files', { keyPath: 'file' }); d.createObjectStore('lines', { keyPath: 'key' }); const p = d.createObjectStore('points', { keyPath: 'id' }); p.createIndex('file', 'file'); d.createObjectStore('tracks', { keyPath: 'key' }); d.createObjectStore('pending', { keyPath: 'file' }); }; q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); q.onblocked = () => rej(new Error('db_blocked')); }); }
+function dbOpen(name) { return new Promise((res, rej) => { const q = indexedDB.open(name || DB_NAME, 1); q.onupgradeneeded = () => { const d = q.result; d.createObjectStore('kv', { keyPath: 'k' }); d.createObjectStore('files', { keyPath: 'file' }); d.createObjectStore('lines', { keyPath: 'key' }); const p = d.createObjectStore('points', { keyPath: 'id' }); p.createIndex('file', 'file'); d.createObjectStore('tracks', { keyPath: 'key' }); d.createObjectStore('pending', { keyPath: 'file' }); }; q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); q.onblocked = () => rej(new Error('db_blocked')); }); }
+// N25R58b: المخزن المشترك (gpsx_v2) للمنشور فقط (الفهرس/الطبقة/ملفات الخطوط المنشورة/حالة الجهاز). كل ما هو خاص (المسودة، ملفات KMZ المعلّقة وبياناتها) في مخزن IndexedDB منفصل لكل UID مدير (gpsx_v2_p_<uid>).
 let _db = null; const db = () => _db ? Promise.resolve(_db) : dbOpen().then(d => (_db = d, d.onclose = () => { _db = null; }, d));
+const _pdbs = new Map(); const privName = u => DB_NAME + '_p_' + String(u).replace(/[^A-Za-z0-9_-]/g, '_');
+let CTXG = 0;   // عدّاد رتيب: يزداد عند فتح/إغلاق القسم والخروج؛ لا يُعاد تصفيره أبداً
+const ctxNow = () => ({ g: CTXG, uid: accountKey(), own: isOwner() });
+const ctxWrite = c => c.own && c.uid !== 'device' && accountKey() === c.uid && isOwner();            // كتابة الخاص: نفس الحساب وما زال مديراً
+const ctxLive = c => ctxWrite(c) && c.g === CTXG;                                                      // نشر الحالة: + لم يُغلَق/يُعَد فتح القسم
+const bumpCtx = () => { CTXG++; };
+function pdb(c) { if (!ctxWrite(c)) return Promise.reject(new Error('not_owner')); const u = c.uid; return _pdbs.has(u) ? Promise.resolve(_pdbs.get(u)) : dbOpen(privName(u)).then(d => { d.onclose = () => { _pdbs.delete(u); }; _pdbs.set(u, d); return d; }); }
 const txDone = tx => new Promise((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('aborted')); });
 const reqP = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-async function kvPut(k, v) { const d = await db(); const tx = d.transaction('kv', 'readwrite'); tx.objectStore('kv').put({ k, v }); await txDone(tx); }
-async function kvDel(k) { const d = await db(); const tx = d.transaction('kv', 'readwrite'); tx.objectStore('kv').delete(k); await txDone(tx); }
-async function loadAll() {
-  const d = await db(); const tx = d.transaction(['kv', 'files', 'lines', 'points', 'tracks'], 'readonly');
-  const [kv, files, pts, trk] = await Promise.all([reqP(tx.objectStore('kv').getAll()), reqP(tx.objectStore('files').getAll()), reqP(tx.objectStore('points').getAll()), reqP(tx.objectStore('tracks').getAll())]);
-  const g = k => (kv.find(x => x.k === k) || {}).v || null;
-  S.index = g('index'); S.pubMeta = g('pubMeta'); S.pub = g('pub'); S.draft = g('draft'); S.pendSpecs = g('pendSpecs') || []; S.dev = g('device');
-  S.files = new Map(files.map(f => [f.file, f])); S.base = pts; S.tracks = new Map(trk.map(t => [t.key, t.segs]));
+const PRIV_KV = k => k === 'draft' || k === 'pendSpecs';
+async function kvPut(k, v, c0) {
+  if (PRIV_KV(k)) { const c = c0 || ctxNow(); const d = await pdb(c); if (!ctxWrite(c)) throw new Error('not_owner'); const tx = d.transaction('kv', 'readwrite'); tx.objectStore('kv').put({ k, v }); await txDone(tx); return; }
+  const d = await db(); const tx = d.transaction('kv', 'readwrite'); tx.objectStore('kv').put({ k, v }); await txDone(tx);
 }
-// يحفظ نتيجة تحليل ملف واحد (استبدال كامل لبيانات ذلك الملف) في معاملة واحدة
-async function saveFile(file, meta, r, pendingBuf) {
-  const d = await db(); const old = (await reqP(d.transaction('points').objectStore('points').index('file').getAllKeys(IDBKeyRange.only(file)))) || [];
+async function kvDel(k, c0) {
+  if (PRIV_KV(k)) { const c = c0 || ctxNow(); const d = await pdb(c); if (!ctxWrite(c)) throw new Error('not_owner'); const tx = d.transaction('kv', 'readwrite'); tx.objectStore('kv').delete(k); await txDone(tx); return; }
+  const d = await db(); const tx = d.transaction('kv', 'readwrite'); tx.objectStore('kv').delete(k); await txDone(tx);
+}
+const readAll = async (d) => { const tx = d.transaction(['kv', 'files', 'lines', 'points', 'tracks'], 'readonly'); const [kv, files, lines, pts, trk] = await Promise.all(['kv', 'files', 'lines', 'points', 'tracks'].map(n => reqP(tx.objectStore(n).getAll()))); return { kv, files, lines, pts, trk }; };
+async function loadAll() {
+  const c = ctxNow(); const sh = await readAll(await db()); let pv = null; if (c.own && c.uid !== 'device') { try { pv = await readAll(await pdb(c)); } catch (e) { pv = null; } }
+  if (c.g !== CTXG || accountKey() !== c.uid || isOwner() !== c.own) return false;   // تبدّل الحساب/الدور أو إغلاق/إعادة فتح القسم أثناء القراءة: لا يُنشر شيء
+  const g = (x, k) => (x.kv.find(y => y.k === k) || {}).v || null;
+  // المشترك: المنشور فقط. أي سجل «معلّق» قديم (قبل العزل) يبقى محفوظاً ومخفياً ولا يُعرض لأحد حتى التبنّي الصريح
+  const legacyHide = new Set(sh.files.filter(f => f.pending).map(f => f.file)); const pubFiles = sh.files.filter(f => !f.pending);
+  S.legacy = { draft: !!g(sh, 'draft'), pend: (g(sh, 'pendSpecs') || []).length > 0 || legacyHide.size > 0, claimed: g(sh, 'legacy_claimed') }; S.hiddenPending = legacyHide.size;
+  S.index = g(sh, 'index'); S.pubMeta = g(sh, 'pubMeta'); S.pub = g(sh, 'pub'); S.dev = g(sh, 'device');
+  const lineFile = new Map(sh.lines.map(l => [l.key, l.file]));
+  S.sfiles = new Map(pubFiles.map(f => [f.file, f]));
+  let files = pubFiles.slice(), base = sh.pts.filter(p => !legacyHide.has(p.file)), trk = sh.trk.filter(t => !legacyHide.has(lineFile.get(t.key)));
+  S.draft = null; S.pendSpecs = [];
+  if (pv) {   // الخاص لهذا المدير فقط؛ يتقدّم على المنشور بالاسم نفسه (كما كان سلوك المسودة)
+    S.draft = g(pv, 'draft'); S.pendSpecs = g(pv, 'pendSpecs') || [];
+    const pf = pv.files.filter(f => f.pending), pn = new Set(pf.map(f => f.file)), plf = new Map(pv.lines.map(l => [l.key, l.file]));
+    files = files.filter(f => !pn.has(f.file)).concat(pf); base = base.filter(p => !pn.has(p.file)).concat(pv.pts.filter(p => pn.has(p.file)));
+    const pk = new Set(pv.trk.filter(t => pn.has(plf.get(t.key))).map(t => t.key)); trk = trk.filter(t => !pn.has(lineFile.get(t.key)) && !pk.has(t.key)).concat(pv.trk.filter(t => pk.has(t.key)));
+  }
+  S.files = new Map(files.map(f => [f.file, f])); S.base = base; S.tracks = new Map(trk.map(t => [t.key, t.segs])); return true;
+}
+// يحفظ نتيجة تحليل ملف واحد (استبدال كامل لبيانات ذلك الملف) في معاينة واحدة: المعلّق ← مخزن الحساب الخاص، والمنشور ← المشترك
+async function saveFile(file, meta, r, pendingBuf, c0) {
+  const priv = !!meta.pending; const c = c0 || ctxNow(); const d = priv ? await pdb(c) : await db();
+  const old = (await reqP(d.transaction('points').objectStore('points').index('file').getAllKeys(IDBKeyRange.only(file)))) || [];
   const oldLines = ((await reqP(d.transaction('lines').objectStore('lines').getAll())) || []).filter(l => l.file === file).map(l => l.key);
+  if (priv && !ctxWrite(c)) throw new Error('not_owner');
   const tx = d.transaction(['files', 'lines', 'points', 'tracks', 'pending'], 'readwrite');
   old.forEach(k => tx.objectStore('points').delete(k)); oldLines.forEach(k => { tx.objectStore('lines').delete(k); tx.objectStore('tracks').delete(k); });
   r.pts.forEach(p => tx.objectStore('points').put(p)); r.trk.forEach((segs, key) => tx.objectStore('tracks').put({ key, segs })); r.lines.forEach(l => tx.objectStore('lines').put({ key: l.key, file }));
   tx.objectStore('files').put(meta); if (pendingBuf) tx.objectStore('pending').put({ file, buf: pendingBuf }); await txDone(tx);
 }
-async function dropFile(file, alsoPending) {
-  const d = await db(); const keys = (await reqP(d.transaction('points').objectStore('points').index('file').getAllKeys(IDBKeyRange.only(file)))) || [];
+async function dropFile(file, alsoPending, priv, c0) {
+  const c = c0 || ctxNow(); const d = priv ? await pdb(c) : await db(); const keys = (await reqP(d.transaction('points').objectStore('points').index('file').getAllKeys(IDBKeyRange.only(file)))) || [];
   const lk = ((await reqP(d.transaction('lines').objectStore('lines').getAll())) || []).filter(l => l.file === file).map(l => l.key);
+  if (priv && !ctxWrite(c)) throw new Error('not_owner');
   const tx = d.transaction(['files', 'lines', 'points', 'tracks', 'pending'], 'readwrite'); keys.forEach(k => tx.objectStore('points').delete(k)); lk.forEach(k => { tx.objectStore('lines').delete(k); tx.objectStore('tracks').delete(k); });
   tx.objectStore('files').delete(file); if (alsoPending) tx.objectStore('pending').delete(file); await txDone(tx);
 }
@@ -221,11 +253,11 @@ async function syncIndex() {
   const text = new TextDecoder().decode(r.buf); let o; try { o = JSON.parse(text); } catch (e) { return { bad: 'JSON' }; } const er = validIndex(o); if (er) return { bad: er };
   const sha = await sha256Hex(r.buf); S.index = { rev: o.rev || 0, sha, idx: o, at: Date.now() }; await kvPut('index', S.index);
   // ملفات معلّقة صارت منشورة (نفس البصمة): تُسقَط حالة «معلّق» وتبقى بياناتها
-  const still = [], d = await db();
-  for (const ps of S.pendSpecs) { const pub = o.files.find(f => f.file === ps.file); if (pub && pub.sha256 === ps.sha256) { const tx = d.transaction(['pending', 'files'], 'readwrite'); tx.objectStore('pending').delete(ps.file); const fm = S.files.get(ps.file); if (fm) { fm.pending = false; tx.objectStore('files').put(fm); } await txDone(tx); } else still.push(ps); }
-  if (still.length !== S.pendSpecs.length) { S.pendSpecs = still; await kvPut('pendSpecs', still); }
-  const names = new Set(o.files.map(f => f.file).concat(still.map(s => s.file)));
-  for (const f of Array.from(S.files.keys())) if (!names.has(f)) await dropFile(f, true);
+  const still = [], c = ctxNow();   // ملفات معلّقة صارت منشورة (نفس البصمة): تُسقَط نسختها الخاصة وتُجلب المنشورة في المشترك
+  for (const ps of S.pendSpecs) { const pub = o.files.find(f => f.file === ps.file); if (pub && pub.sha256 === ps.sha256) { await dropFile(ps.file, true, true, c); } else still.push(ps); }
+  if (still.length !== S.pendSpecs.length) { S.pendSpecs = still; await kvPut('pendSpecs', still, c); }
+  const names = new Set(o.files.map(f => f.file));
+  for (const f of Array.from((S.sfiles || new Map()).keys())) if (!names.has(f)) await dropFile(f, true, false);
   if (o.overlay) {
     if (!S.pubMeta || S.pubMeta.sha !== o.overlay.sha256) {
       const r2 = await getBuf(DATA_DIR + encodeURIComponent(o.overlay.file) + '?t=' + Date.now(), 20000); if (!r2.buf) return { bad: 'تعذّر جلب طبقة التعديلات' };
@@ -240,7 +272,7 @@ async function syncIndex() {
 async function syncFiles(list, prog) {
   const out = { got: 0, same: 0, err: [] }; const specs = new Map(((S.index && S.index.idx && S.index.idx.files) || []).map(s => [s.file, s])); const pend = new Set(S.pendSpecs.map(s => s.file)); let i = 0;
   for (const f of list) {
-    i++; const spec = specs.get(f); if (!spec || pend.has(f)) continue; const fm = S.files.get(f); if (fm && fm.sha256 === spec.sha256) { out.same++; if (prog) prog(i, list.length, f); continue; }
+    i++; const spec = specs.get(f); if (!spec || pend.has(f)) continue; const fm = (S.sfiles || S.files).get(f); if (fm && fm.sha256 === spec.sha256) { out.same++; if (prog) prog(i, list.length, f); continue; }
     if (navigator.onLine === false) { out.err.push(f + ': غير متصل'); continue; }
     const r = await getBuf(dataUrl(f) + '?t=' + Date.now(), 90000); if (!r.buf) { out.err.push(f + ': تعذّر التنزيل' + (r.status ? ' (' + r.status + ')' : '')); continue; }
     const sha = await sha256Hex(r.buf); if (!sha || sha !== spec.sha256) { out.err.push(f + ': البصمة لا تطابق الفهرس — رُفض الملف'); continue; }
@@ -271,11 +303,11 @@ const cssAll = () => CSS + CSS2;
 function build(root) {
   const own = isOwner();
   root.innerHTML = '<style>' + cssAll() + '</style><div id="gxRoot">' +
-    '<div class="page-title" style="margin-bottom:8px">🧭 GPS</div>' +
+    '<div class="page-title" style="margin-bottom:8px">🧭 GPS — بيانات الأبراج الخاصة</div>' + (window.__gpsOnly ? '' : '<div class="gxc"><button class="gxbtn" id="gxToMap">🗺️ العودة إلى «GPS وخريطة الأبراج» (الخريطة التشغيلية)</button></div>') +
     '<div class="gxc"><div id="gxData" class="gxm"></div><div class="gxr" style="margin-top:8px"><button class="gxbtn" id="gxOffBtn">⬇️ تحميل الخريطة أوفلاين</button><button class="gxbtn sec" id="gxSyncBtn">🔄 تحديث البيانات</button></div>' +
     '<div class="gxbar" id="gxBar" style="display:none"><i id="gxBarI"></i></div><div id="gxOffMsg" class="gxm" style="margin-top:6px"></div><div id="gxMsg" class="gxm" style="margin-top:6px"></div></div>' +
     (own ? '<div class="gxc gxown"><b>🛠️ إدارة المالك</b> <span class="gxm">— التعديلات مسودة على هذا الجهاز حتى تصدّر ملفات التحديث وترفعها للمستودع</span><div id="gxDraft" class="gxm" style="margin-top:4px"></div>' +
-      '<div class="gxr" style="margin-top:6px"><button class="gxbtn" id="gxAddKmz">📥 إضافة ملف KMZ</button><button class="gxbtn sec" id="gxNewLine">➕ خط جديد</button><button class="gxbtn sec" id="gxLines">🗂️ إدارة الخطوط</button></div>' +
+      '<div class="gxr" style="margin-top:6px"><button class="gxbtn" id="gxAddKmz">📥 إضافة ملف KMZ</button><button class="gxbtn sec" id="gxNewLine">➕ خط جديد</button><button class="gxbtn sec" id="gxLines">🗂️ إدارة الخطوط</button><button class="gxbtn" id="gxB1">⬆️ استيراد مواقع التشغيل (آمن)</button></div>' +
       '<div class="gxr" style="margin-top:6px"><button class="gxbtn" id="gxExpUpd">📦 تصدير ملفات التحديث</button><button class="gxbtn sec" id="gxImpOv">📂 استيراد مسودة</button><button class="gxbtn red" id="gxDropDraft">🗑️ تجاهل المسودة</button></div>' +
       '<input type="file" id="gxFileKmz" style="display:none"><input type="file" id="gxFileOv" style="display:none"><div id="gxPanel" style="margin-top:8px"></div></div>' : '') +
     '<div class="gxc"><label class="gxm" for="gxLine"><b>الخط</b></label><select id="gxLine"></select><div id="gxLineInfo" class="gxm" style="margin-top:6px"></div>' +
@@ -287,10 +319,11 @@ function build(root) {
     (window.__gpsOnly ? '<div class="gxc"><button class="gxbtn sec" id="gxLeaveOnly">⬅️ العودة إلى شاشة الدخول</button></div>' : '') + '</div>';
   el('gxLine').onchange = ev => selectLine(ev.target.value); el('gxOffBtn').onclick = downloadOffline; el('gxSyncBtn').onclick = () => doSync(true);
   el('gxZin').onclick = () => zoomAt(S.W / 2, S.H / 2, 1); el('gxZout').onclick = () => zoomAt(S.W / 2, S.H / 2, -1); el('gxFit').onclick = () => fit(); el('gxLoc').onclick = () => locate();
+  { const tm = el('gxToMap'); if (tm) tm.onclick = () => { try { if (typeof openGpsFeature === 'function') openGpsFeature(); } catch (e) {} }; }
   const lo = el('gxLeaveOnly'); if (lo) lo.onclick = () => { try { gpsxExitOnly(); } catch (e) {} };
   if (own) {
     el('gxAddKmz').onclick = () => el('gxFileKmz').click(); el('gxFileKmz').onchange = ev => { const f = ev.target.files && ev.target.files[0]; ev.target.value = ''; if (f) pickKmz(f); };
-    el('gxNewLine').onclick = () => panelNewLine(); el('gxLines').onclick = () => panelLines(); el('gxExpUpd').onclick = exportUpdate; el('gxDropDraft').onclick = dropDraft;
+    el('gxB1').onclick = () => panelImport(); el('gxNewLine').onclick = () => panelNewLine(); el('gxLines').onclick = () => panelLines(); el('gxExpUpd').onclick = exportUpdate; el('gxDropDraft').onclick = dropDraft;
     el('gxImpOv').onclick = () => el('gxFileOv').click(); el('gxFileOv').onchange = ev => { const f = ev.target.files && ev.target.files[0]; ev.target.value = ''; if (f) importOverlayFile(f); };
   }
   bindMap(el('gxCv'));
@@ -488,7 +521,7 @@ function paintEdit(b, e, L) {
 }
 function pendFromCenter(soft) { if (!S.editing) return; if (soft) return; const c = S.view; el('gxLat').value = c.lat.toFixed(6); el('gxLon').value = c.lon.toFixed(6); S.editing.pend = { lat: c.lat, lon: c.lon }; requestDraw(); }
 function draftEnsure() { if (!S.draft) { const b = S.pub ? JSON.parse(JSON.stringify(S.pub)) : EMPTY_OV(); b.baseRev = S.pub ? S.pub.rev : 0; b.exported = null; S.draft = b; } else S.draft.exported = null; return S.draft; }
-async function draftCommit() { await kvPut('draft', S.draft); const back = await (async () => { const d = await db(); return reqP(d.transaction('kv').objectStore('kv').get('draft')); })(); if (!back || JSON.stringify(back.v) !== JSON.stringify(S.draft)) throw new Error('verify'); }
+async function draftCommit() { const c = ctxNow(); await kvPut('draft', S.draft, c); const back = await (async () => { const d = await pdb(c); return reqP(d.transaction('kv').objectStore('kv').get('draft')); })(); if (!back || JSON.stringify(back.v) !== JSON.stringify(S.draft)) throw new Error('verify'); }
 async function saveEdit(id) {
   if (!isOwner()) return; const err = el('gxEditErr'); const isAdd = id == null; const num = norm(toLat(el('gxNum').value)), tp = el('gxType').value, la = Number(el('gxLat').value), lo = Number(el('gxLon').value), note = norm(el('gxNote').value);
   if (num && !NUM_RE.test(num)) { err.textContent = 'الرقم غير صالح (حروف/أرقام لاتينية، حتى 12 خانة).'; return; }
@@ -531,7 +564,7 @@ function panelAddKmz() {
   el('gxKNo').onclick = () => { S.addKmz = null; panel(''); }; el('gxKOk').onclick = confirmAddKmz;
 }
 async function confirmAddKmz() {
-  const a = S.addKmz, err = el('gxKErr'); if (!a || S.busy) return; S.busy = true;
+  const a = S.addKmz, err = el('gxKErr'); if (!a || S.busy) return; if (!isOwner()) return; const c = ctxNow(); S.busy = true;
   try {
     const file = a.name; if (!okFileName(file)) throw new Error('اسم الملف غير صالح (بلا / أو ..، وبامتداد .kmz أو .kml)');
     const spec = { file, title: stripExt(file), comprehensive: !!a.info.comprehensive, lines: [] };
@@ -543,8 +576,9 @@ async function confirmAddKmz() {
     const r = await parseKmz(a.buf, spec); if (!r.pts.length) throw new Error('لا نقاط ضمن الخطوط المحددة'); spec.lines = r.lines.filter(l => l.n > 0);
     const other = new Set(); specsEffective().forEach(s => { if (s.file !== file) s.lines.forEach(l => other.add(l.key)); }); const clash = spec.lines.filter(l => other.has(l.key)).map(l => l.name); if (clash.length) throw new Error('الخط موجود في ملف آخر: ' + clash.join('، '));
     spec.sha256 = await sha256Hex(a.buf); if (!spec.sha256) throw new Error('تعذّر حساب البصمة'); spec.bytes = a.buf.byteLength;
-    await saveFile(file, { file, sha256: spec.sha256, bytes: spec.bytes, at: Date.now(), pending: true, points: r.pts.length }, r, a.buf);
-    S.pendSpecs = S.pendSpecs.filter(s => s.file !== file).concat([spec]); await kvPut('pendSpecs', S.pendSpecs); await loadAll(); rebuildEff(); S.addKmz = null; panel(''); paintAll();
+    if (!ctxWrite(c)) throw new Error('تبدّل الحساب/الصلاحية أثناء المعالجة — لم يُحفظ شيء');
+    await saveFile(file, { file, sha256: spec.sha256, bytes: spec.bytes, at: Date.now(), pending: true, owner: c.uid, points: r.pts.length }, r, a.buf, c);
+    const np = S.pendSpecs.filter(s => s.file !== file).concat([spec]); await kvPut('pendSpecs', np, c); if (!ctxLive(c)) return; S.pendSpecs = np; await loadAll(); rebuildEff(); S.addKmz = null; panel(''); paintAll();
     msg('✅ أُضيف الملف إلى المسودة: ' + spec.lines.length + ' خطاً و' + r.pts.length + ' نقطة' + (r.rep.excluded ? ' (مستبعد ' + r.rep.excluded + ' نقاط عشتار)' : '') + (Object.keys(r.rep.unmapped).length ? ' — نقاط بلا خط: ' + Object.values(r.rep.unmapped).reduce((x, y) => x + y, 0) : '') + '. لنشره: «تصدير ملفات التحديث».', 'gxok');
   } catch (x) { if (err) err.textContent = String(x && x.message || x); }
   finally { S.busy = false; }
@@ -559,6 +593,141 @@ function panelLines() {
   el('gxPClose').onclick = () => panel(''); document.querySelectorAll('.gxRs').forEach(b => b.onclick = () => restorePoint(b.dataset.id));
   document.querySelectorAll('#gxPanel .gxlr[data-k]').forEach(r => { const k = r.dataset.k; r.querySelector('.gxDl').onclick = async () => { const L = S.lineByKey.get(k); const D = draftEnsure(); const o = Object.assign({}, D.lines[k] || {}, { at: Date.now(), by: who() }); if (L.deleted) { delete o.deleted; } else o.deleted = true; if (!o.deleted && !o.added && !o.name) delete D.lines[k]; else D.lines[k] = o; try { await draftCommit(); } catch (x) { msg('❌ ' + x.message, 'gxe'); return; } if (S.sel === k && o.deleted) S.sel = ''; rebuildEff(); paintAll(); panelLines(); };
     r.querySelector('.gxRn').onclick = () => { const L = S.lineByKey.get(k); r.innerHTML = '<input type="text" class="gxRnI" value="' + esc(L.name) + '" style="flex:1"><button class="gxbtn gxRnOk">حفظ</button><button class="gxbtn sec gxRnNo">إلغاء</button>'; r.querySelector('.gxRnNo').onclick = () => panelLines(); r.querySelector('.gxRnOk').onclick = async () => { const n2 = norm(r.querySelector('.gxRnI').value); if (!n2) return; const D = draftEnsure(); const o = Object.assign({}, D.lines[k] || {}, { at: Date.now(), by: who() }); if (n2 === L.baseName && !o.added) delete o.name; else o.name = n2; if (!o.name && !o.deleted && !o.added) delete D.lines[k]; else D.lines[k] = o; try { await draftCommit(); } catch (x) { msg('❌ ' + x.message, 'gxe'); return; } rebuildEff(); paintAll(); panelLines(); }; }; });
+}
+// ---------- N25R58a-GPS-B1: استيراد آمن لمواقع التشغيل (مدير فقط) — مقيّد بخطة مصرّح بها على الخادم (app_gps_b1_plan) ----------
+// لا اختيار حر لخط/أرقام: الخطة تحدّد الخط والأرقام ونوع كل عنصر (init/UUID)، والإحداثيات تُقرأ فقط من ملف KMZ الأصلي الذي يطابق sha256 الخطة (لا من نقاط معدّلة ولا مسودات).
+// الخادم يرفض أي حمولة لا تطابق الخطة حرفياً حتى لو تُجوزت الواجهة. الدفعة المعلّقة تُخزَّن لكل حساب قبل الإرسال وتُستعاد بعد الإغلاق/الانقطاع.
+const B1_LBL = { ok_existing: '✅ جاهز — هوية قائمة بلا موقع', ok_init: '✅ جاهز — تُنشأ هوية جديدة مع الموقع', location_exists: '⏭️ موقع محفوظ موجود (لا يُستبدل)', location_deleted: '⏭️ موقعه حُذف سابقاً (لا يُحيا)', identity_missing: '⚠️ لا هوية فعّالة لهذا الرقم', init_stale: '⚠️ للرقم هوية الآن — الخطة تغيّرت', init_blocked_history: '⛔ للرقم أثر هوية/تقاعد سابق', init_blocked_gate: '⛔ بوابة الطوبولوجيا مغلقة', num_not_in_config: '⛔ الرقم خارج تكوين الخط', identity_split: '⛔ أكثر من هوية لنفس الرقم', identity_mismatch: '⛔ هوية غير مطابقة' };
+const B1_ERR = { forbidden: 'للمدير فقط', invalid_session: 'انتهت الجلسة — سجّل الدخول ثم أعد فتح الاستيراد', expired: 'انتهت الجلسة — سجّل الدخول', revoked: 'أُلغيت الجلسة — سجّل الدخول', session_changed: 'تبدّل الحساب أثناء الطلب', topology_busy: 'الخادم مشغول بتغيير ترقيم/تكوين — أعد بعد قليل', config_changed: 'تغيّر تكوين الخط عمّا اعتُمد في الخطة — توقّف وأعد الجرد (لا استبدال تلقائي)', topology_rev_changed: 'تغيّر ترقيم الخط عمّا اعتُمد في الخطة — توقّف وأعد الجرد', identity_group_changed: 'تغيّرت هويات الخط عمّا اعتُمد في الخطة — توقّف وأعد الجرد', stale_preview: 'تغيّر الوضع بعد المعاينة — أعد المعاينة', batch_not_clean: 'في الدفعة عناصر غير جاهزة — لا كتابة جزئية', name_ambiguous: 'اسم الخط ملتبس في الخادم — لا استيراد', config_unavailable: 'لا تكوين لهذا الخط', config_invalid: 'تكوين الخط غير صالح', retired_identity_under_line: 'للخط هوية متقاعدة — لا استيراد', batch_id_reused: 'معرّف الدفعة استُعمل لمحتوى/تأكيد/حساب آخر — لا كتابة', server_error: 'تعذّر التنفيذ على الخادم — لم يُكتب شيء (تراجع كامل)', invalid: 'دفعة غير صالحة', batch_id_required: 'معرّف الدفعة مطلوب', confirm_required: 'تأكيد المعاينة مطلوب', line_not_authorized: 'هذا الخط لا خطة مصرّحة له', plan_mismatch: 'الحمولة لا تطابق الخطة المصرّح بها حرفياً — رُفضت', plan_not_approved: 'الخطة لم تُعتمد بعد من المالك — المعاينة فقط', plan_not_available: 'الخطة غير متاحة (منفّذة/ملغاة)', source_hash_mismatch: 'ملف KMZ ليس المصدر المعتمد للخطة', source_hash_required: 'بصمة المصدر مفقودة من الطلب', pending_storage: 'تعذّر حفظ الدفعة على الجهاز (التخزين ممتلئ أو ممنوع) — لم يُرسل شيء', topology_blockers: 'عوائق طوبولوجيا على الخط في الخادم — لا استيراد', network: 'انقطع الاتصال قبل وصول الرد', http_404: 'دالة الاستيراد الآمن غير مركّبة على الخادم (SQL93)' };
+const B1_AUTH = { invalid_session: 1, expired: 1, revoked: 1, locked: 1, inactive: 1, session_changed: 1, forbidden: 1 };   // الدور/الجلسة تغيّرا: لا يُعرف هل وصل الطلب ⇒ تبقى الدفعة معلّقة
+// أخطاء قطعية فقط (الخادم رفض قبل أي كتابة)؛ كل ما عداها (server_error، network، رد غير مفهوم، رمز جديد) مبهم ⇒ تبقى الدفعة ويُعاد نفس الطلب أو يُستعلم عن حالته
+const B1_DEF = new Set(['invalid', 'batch_id_required', 'confirm_required', 'source_hash_required', 'source_hash_mismatch', 'line_not_authorized', 'topology_busy', 'config_unavailable', 'config_invalid', 'name_ambiguous', 'retired_identity_under_line', 'plan_mismatch', 'plan_not_available', 'plan_not_approved', 'config_changed', 'topology_rev_changed', 'identity_group_changed', 'topology_blockers', 'batch_not_clean', 'stale_preview', 'batch_id_reused']);
+const b1Lost = r => !r || r.code === 'network' || r.code === 'bad_response' || r.code === undefined || (/^http_/.test(String(r.code)) && r.code !== 'http_404');
+const b1Uid = () => { try { return typeof currentUser !== 'undefined' && currentUser && currentUser.id != null ? String(currentUser.id) : ''; } catch (e) { return ''; } };
+const b1Tok = () => { try { return (typeof CS_AUTH !== 'undefined' && CS_AUTH && CS_AUTH.token) || ''; } catch (e) { return ''; } };
+const B1_PK = u => 'gpsb1_pending_' + u;   // لكل حساب
+const b1PendGet = u => { try { const o = JSON.parse(localStorage.getItem(B1_PK(u)) || 'null'); return o && o.uid === u && o.request && o.request.p_batch && o.request.p_batch.batch_id ? o : null; } catch (e) { return null; } };
+const b1PendBid = u => { const o = b1PendGet(u); return o ? o.request.p_batch.batch_id : null; };
+function b1PendWrite(u, rec) {   // كتابة دائمة + قراءة راجعة مطابقة حرفياً؛ أي فشل (حصة/منع/تعارض) ⇒ false ولا إرسال
+  try { const t = JSON.stringify(rec); localStorage.setItem(B1_PK(u), t); return localStorage.getItem(B1_PK(u)) === t; } catch (e) { return false; }
+}
+function b1PendClear(u, bid) { try { if (b1PendBid(u) !== bid) return false; localStorage.removeItem(B1_PK(u)); return localStorage.getItem(B1_PK(u)) === null; } catch (e) { return false; } }
+function b1PendMark(u, bid, state) { try { const o = b1PendGet(u); if (!o || o.request.p_batch.batch_id !== bid) return false; return b1PendWrite(u, Object.assign({}, o, { state, at: Date.now() })); } catch (e) { return false; } }
+let B1_FLY = false;   // طلب واحد في الطلق داخل هذا التبويب؛ بين التبويبات: Web Locks (أدناه) + مطابقة هوية الدفعة قبل أي مسح/تحديث
+let B1_GEN = 0;       // عدّاد رتيب لا يُصفَّر أبداً: يُميّز كل فتح للوحة (حتى لنفس المستخدم)
+const b1Genid = () => (typeof genUUID === 'function' ? genUUID() : (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()));
+async function b1WithLock(uid, fn) { try { if (navigator.locks && navigator.locks.request) return await navigator.locks.request('gpsb1:' + uid, { ifAvailable: true }, async (lk) => lk ? await fn() : { tabBusy: true }); } catch (e) {} return await fn(); }
+const xmlText = t => String(t || '').replace(/^<!\[CDATA\[|\]\]>$/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&').trim();
+function b1Extract(kml, plan) {   // إحداثيات عناصر الخطة فقط من مستند KMZ الأصلي (اسم المستند والعلامة من ref الخطة)؛ أي غموض = رفض
+  const heads = []; const re = /<Document[\s>]/g; let m; while ((m = re.exec(kml))) heads.push(m.index);
+  const docs = heads.map((h, i) => { const seg = kml.slice(h, i + 1 < heads.length ? heads[i + 1] : kml.length); const nm = /<name>([\s\S]*?)<\/name>/.exec(seg); return { name: nm ? xmlText(nm[1]) : '', seg }; });
+  const items = [], errs = [];
+  for (const it of plan.items) {
+    const mm = /^kmz:([^#]+)#(.+)$/.exec(String(it.ref || '')); if (!mm) { errs.push(it.num + ': ref غير صالح'); continue; }
+    const ds = docs.filter(d => d.name === mm[1]); if (ds.length !== 1) { errs.push(it.num + ': مستند «' + mm[1] + '» ' + (ds.length ? 'مكرر' : 'غير موجود') + ' في الملف'); continue; }
+    const pms = (ds[0].seg.match(/<Placemark[\s\S]*?<\/Placemark>/g) || []).map(p => { const n = /<name>([\s\S]*?)<\/name>/.exec(p), c = /<Point>[\s\S]*?<coordinates>\s*([^<]*?)\s*<\/coordinates>/.exec(p); return { name: n ? xmlText(n[1]) : '', c: c ? c[1] : null }; }).filter(p => p.c && p.name === mm[2]);
+    if (pms.length !== 1) { errs.push(it.num + ': علامة «' + mm[2] + '» ' + (pms.length ? 'مكررة' : 'غير موجودة كنقطة')); continue; }
+    const q = pms[0].c.split(/[,\s]+/).map(Number); const lon = Number(q[0].toFixed(8)), lat = Number(q[1].toFixed(8));
+    if (!(q.length >= 2) || !isFinite(lon) || !isFinite(lat) || !inIraq(lat, lon)) { errs.push(it.num + ': إحداثي غير صالح'); continue; }
+    items.push({ num: String(it.num), lat, lon, init: !!it.init, ref: it.ref });
+  }
+  return { items, errs };
+}
+function b1Msg(t, cls) { const o = el('gxB1Msg'); if (o) o.innerHTML = t ? '<div class="' + (cls || 'gxm') + '">' + t + '</div>' : ''; }
+const b1Live = (gen, uid, tok) => !!S.b1 && S.b1.gen === gen && S.b1.uid === uid && S.b1.tok === tok && b1Uid() === uid && b1Tok() === tok && isOwner();   // نفس الفتح + نفس الحساب + نفس الجلسة + ما زال مديراً
+const b1Mine = () => !!S.b1 && b1Live(S.b1.gen, S.b1.uid, S.b1.tok);
+async function panelImport() {
+  if (!isOwner()) return; const uid = b1Uid(), tok = b1Tok(); if (!uid || !tok) return;
+  const gen = ++B1_GEN; S.b1 = { uid, tok, gen, plan: null, items: null, pv: null, bid: null };
+  const pend = b1PendGet(uid);
+  panel('<div class="gxc"><b>⬆️ استيراد مواقع التشغيل إلى الخادم (خطة مصرّح بها)</b><div class="gxm" style="margin:6px 0">للمدير فقط. الخادم يستورد دفعة واحدة معتمدة مسبقاً (خط وأرقام محددة) ولا يقبل غيرها؛ لا يستبدل موقعاً موجوداً ولا يحيي محذوفاً ولا يغيّر الترقيم أو الكشوف.</div>' + (pend ? '' : '<div id="gxB1Plan" class="gxm">جارٍ قراءة الخطة…</div>') + '<div id="gxB1Msg" style="margin-top:6px"></div><div id="gxB1Out" style="margin-top:8px"></div><div class="gxr" style="margin-top:8px"><button class="gxbtn sec" id="gxB1Close">إغلاق</button></div></div>');
+  const cb = el('gxB1Close'); if (cb) cb.onclick = () => { S.b1 = null; panel(''); };
+  if (pend) { b1PendBox(pend, gen); return; }
+  if (navigator.onLine === false) { b1Msg('يلزم اتصال بالإنترنت لقراءة الخطة والمعاينة والتنفيذ.', 'gxm gxw'); return; }
+  const r = await csCall('app_gps_b1_plan', {}, { timeout: 30000, __lc: 1 });
+  if (!b1Live(gen, uid, tok)) return;
+  if (!r || r.ok !== true) { const p = el('gxB1Plan'); if (p) p.innerHTML = '❌ ' + esc(r && B1_ERR[r.code] || 'تعذّرت قراءة الخطة' + (r && r.code ? ' (' + r.code + ')' : '')); return; }
+  if (!r.plans.length) { const p = el('gxB1Plan'); if (p) p.innerHTML = 'لا توجد خطة مصرّح بها متاحة (منفّذة أو غير مركّبة).'; return; }
+  S.b1.plans = r.plans; b1PlanUi();
+}
+function b1PendBox(pend, gen) {
+  const rb = el('gxB1Out'); if (!rb) return; const pb = pend.request.p_batch, n = pb.items ? pb.items.length : 0;
+  rb.innerHTML = '<div class="gxm gxw">⚠️ لديك دفعة معلّقة (' + n + ' أبراج، خطة ' + esc(pend.plan_id || '') + ') لم يصل ردّها' + (pend.state === 'sending' ? ' (انقطعت أثناء الإرسال)' : '') + '. قد تكون نُفّذت. المعرّف والمحتوى ثابتان: أعد نفس الطلب حرفياً (إن كانت نُفّذت تعود «سبق تنفيذها» بلا كتابة)، أو استعلم عن حالتها دون كتابة. لا معاينة جديدة قبل نتيجة قطعية.</div><div class="gxr" style="margin-top:6px"><button class="gxbtn" id="gxB1Retry">↻ إعادة نفس الطلب</button><button class="gxbtn sec" id="gxB1Chk">🔎 استعلام عن الحالة (بلا كتابة)</button></div><div id="gxB1Res" style="margin-top:6px"></div>';
+  const b = el('gxB1Retry'); if (b) b.onclick = () => b1Send(pb, pend.plan_id, true, gen); const c = el('gxB1Chk'); if (c) c.onclick = () => b1Check(pb, pend.plan_id, gen);
+}
+function b1PlanUi() {
+  const o = el('gxB1Plan'); if (!o || !S.b1) return; const ps = S.b1.plans;
+  o.innerHTML = (ps.length > 1 ? '<select id="gxB1Sel">' + ps.map((p, i) => '<option value="' + i + '">' + esc(p.plan_id) + '</option>').join('') + '</select>' : '') + '<div id="gxB1PlanInfo"></div>';
+  const show = i => { const p = ps[i]; S.b1.plan = p; S.b1.items = null; S.b1.pv = null; S.b1.bid = null; const nums = p.items.map(x => x.num).sort((a, b) => Number(a) - Number(b)); const ini = p.items.filter(x => x.init).length;
+    el('gxB1PlanInfo').innerHTML = '<div class="gxm">الخط: <b>' + esc(p.line) + '</b><br>الأبراج: <b>' + esc(nums.join('، ')) + '</b> — هويات جديدة: <b>' + ini + '</b><br>الحالة: <b>' + (p.status === 'approved' ? 'معتمدة من المالك' : 'مقترحة — معاينة فقط حتى اعتماد المالك') + '</b></div>' +
+      '<div class="gxm" style="margin-top:6px">اختر ملف KMZ الأصلي (الذي بصمته SHA-256 مطابقة للخطة). الإحداثيات تُؤخذ منه وحده.</div><input type="file" id="gxB1File" accept=".kmz,.kml,application/vnd.google-earth.kmz" style="margin-top:4px">'; el('gxB1File').onchange = ev => { const f = ev.target.files && ev.target.files[0]; if (f) b1Load(f); }; };
+  const se = el('gxB1Sel'); if (se) se.onchange = () => show(Number(se.value)); show(0);
+}
+async function b1Load(file) {
+  if (!b1Mine() || !S.b1.plan || B1_FLY) return; const gen = S.b1.gen, uid = S.b1.uid, tok = S.b1.tok, plan = S.b1.plan; b1Msg('⏳ فحص الملف…');
+  try {
+    const buf = await file.arrayBuffer(); const sha = await sha256Hex(buf); if (!b1Live(gen, uid, tok)) return;
+    if (sha !== plan.source_kmz_sha256) { b1Msg('❌ هذا الملف ليس KMZ المصدر المعتمد للخطة (SHA-256 لا يطابق). لا يُستورد منه شيء.', 'gxe'); S.b1.items = null; return; }
+    const kml = await readKml(buf); if (!b1Live(gen, uid, tok)) return; const x = b1Extract(kml, plan);
+    if (x.errs.length || x.items.length !== plan.items.length) { b1Msg('❌ الملف لا يطابق عناصر الخطة: ' + esc(x.errs.slice(0, 4).join(' | ')), 'gxe'); S.b1.items = null; return; }
+    S.b1.items = x.items; S.b1.bid = b1Genid(); b1Msg('✔️ الملف مطابق للمصدر المعتمد. جارٍ المعاينة (بلا كتابة)…'); await b1Preview();   // معرّف الدفعة يُنشأ هنا قبل المعاينة ويرتبط بها وبالتنفيذ
+  } catch (e) { if (S.b1 && S.b1.gen === gen) b1Msg('❌ تعذّر فحص الملف: ' + esc(String(e && e.message || e).slice(0, 100)), 'gxe'); }
+}
+function b1Batch() { const p = S.b1.plan; return { line: p.line, src_sha256: p.source_kmz_sha256, batch_id: S.b1.bid, items: S.b1.items }; }
+async function b1Preview() {
+  if (!b1Mine() || !S.b1.items || !S.b1.bid || B1_FLY) return; const uid = S.b1.uid, gen = S.b1.gen, tok = S.b1.tok, bid = S.b1.bid, planId = S.b1.plan.plan_id; if (b1PendGet(uid)) { b1Msg('لديك دفعة معلّقة: أعد المحاولة بها أولاً.', 'gxm gxw'); return; }
+  if (navigator.onLine === false) { b1Msg('لا اتصال — لم يُرسل شيء.', 'gxm gxw'); return; }
+  B1_FLY = true; let r; try { r = await csCall('app_gps_b1_import', { p_batch: b1Batch(), p_dry_run: true }, { timeout: 40000, __lc: 1 }); } finally { B1_FLY = false; }
+  if (!b1Live(gen, uid, tok) || S.b1.bid !== bid || S.b1.plan.plan_id !== planId) return;   // تبدّل الحساب/الجلسة/الدور/إغلاق وإعادة فتح اللوحة/تغيّر الدفعة أثناء الانتظار: يُهمل الرد
+  if (!r || r.ok !== true || r.batch_id !== bid) { S.b1.pv = null; b1Msg('❌ ' + esc(B1_ERR[r && r.code] || ('تعذّرت المعاينة' + (r && r.code ? ' (' + r.code + ')' : ''))) + (r && r.code === 'topology_blockers' ? ' — ' + esc(JSON.stringify(r.blockers || []).slice(0, 160)) : ''), 'gxe'); const o = el('gxB1Out'); if (o) o.innerHTML = ''; return; }
+  S.b1.pv = r; b1Msg(''); b1Render();
+}
+function b1Render() {
+  const pv = S.b1.pv, p = S.b1.plan; if (!pv) return; const o = el('gxB1Out'); if (!o) return; const approved = pv.plan_status === 'approved';
+  let h = '<div class="gxm">الخادم: ترقيم ' + esc(pv.current.rev) + ' · تكوين ' + esc(pv.current.cfg_count) + ' رقماً · جاهز للكتابة: <b>' + pv.would_write_locations + '</b> · هويات جديدة: <b>' + pv.would_init_identities + '</b> · متخطّى: <b>' + pv.skipped + '</b></div>';
+  h += '<div style="max-height:220px;overflow:auto;margin-top:6px">' + pv.items.map(i => '<div class="gxlr"><b>برج ' + esc(i.num) + '</b><span class="gxm">' + esc(B1_LBL[i.verdict] || i.verdict) + '</span></div>').join('') + '</div>';
+  if (!approved) h += '<div class="gxm gxw" style="margin-top:8px">الخطة مقترحة وغير معتمدة: لا تنفيذ. بعد اعتماد المالك أعد اختيار الملف لإجراء معاينة جديدة بعد الاعتماد (المعاينة السابقة لا تصلح للتنفيذ).</div>';
+  else if (pv.clean) h += '<div class="gxm" style="margin-top:8px">للتنفيذ اكتب كلمة <b>نفّذ</b>: <input type="text" id="gxB1Conf" style="width:90px"> <button class="gxbtn" id="gxB1Go">⬆️ تنفيذ الدفعة</button></div>';
+  else h += '<div class="gxm gxw" style="margin-top:8px">لا تنفيذ: في الدفعة عناصر غير جاهزة (لا كتابة جزئية).</div>';
+  h += '<div id="gxB1Res" style="margin-top:6px"></div>'; o.innerHTML = h; const go = el('gxB1Go'); if (go) go.onclick = () => b1Apply();
+}
+function b1Apply() {
+  if (!b1Mine() || !S.b1.pv || !S.b1.pv.clean || S.b1.pv.plan_status !== 'approved' || S.b1.pv.batch_id !== S.b1.bid || B1_FLY) return; const pv = S.b1.pv;
+  const conf = toLat(el('gxB1Conf') ? el('gxB1Conf').value : '').replace(/\s+/g, ''); if (conf !== 'نفّذ' && conf !== 'نفذ') { const r0 = el('gxB1Res'); if (r0) r0.innerHTML = '<span class="gxe">اكتب كلمة «نفّذ» للتأكيد.</span>'; return; }
+  if (navigator.onLine === false) { const r0 = el('gxB1Res'); if (r0) r0.innerHTML = '<span class="gxe">لا اتصال — لم يُرسل شيء.</span>'; return; }
+  const batch = Object.assign(b1Batch(), { confirm: pv.confirm }); b1Send(batch, S.b1.plan.plan_id, false, S.b1.gen);   // نفس batch_id المستعمل في المعاينة
+}
+async function b1Send(batch, planId, isRetry, gen) {   // يحفظ الدفعة المعلّقة (كتابة + قراءة راجعة مطابقة) قبل أي إرسال؛ فشل الحفظ ⇒ لا إرسال
+  const uid = b1Uid(), tok = b1Tok(); if (!uid || !tok || !isOwner() || B1_FLY) return; const bid = batch.batch_id;
+  const say = h => { if (S.b1 && S.b1.gen === gen && S.b1.uid === uid && b1Uid() === uid) { const rs = el('gxB1Res'); if (rs) { rs.innerHTML = h; return true; } } return false; };
+  B1_FLY = true;
+  try {
+    const out = await b1WithLock(uid, async () => {
+      const cur = b1PendGet(uid), same = cur && cur.request.p_batch.batch_id === bid && JSON.stringify(cur.request.p_batch) === JSON.stringify(batch);
+      if (isRetry ? !same : !!cur) { say('<span class="gxe">' + (isRetry ? 'الدفعة المعلّقة تغيّرت (تبويب آخر؟) — أغلق اللوحة وأعد فتحها.' : 'لديك دفعة معلّقة: أعد نفس الطلب أو استعلم عن حالتها أولاً.') + '</span>'); return null; }
+      if (!b1PendWrite(uid, { v: 1, uid, plan_id: planId, request: { p_batch: batch, p_dry_run: false }, state: 'sending', at: Date.now() }) || b1PendBid(uid) !== bid) {   // لا تستبدل pending أخرى: إن فشلت الكتابة/القراءة الراجعة لا إرسال
+        if (!isRetry) b1PendClear(uid, bid); say('<span class="gxe">❌ ' + esc(B1_ERR.pending_storage) + '.</span>'); return null; }
+      say('جارٍ ' + (isRetry ? 'إعادة المحاولة' : 'التنفيذ') + '…'); const bt = el('gxB1Go'); if (bt) bt.disabled = true;
+      return await csCall('app_gps_b1_import', { p_batch: batch, p_dry_run: false }, { timeout: 60000, __lc: 1 });
+    });
+    if (out === null) return;
+    if (out && out.tabBusy) { say('<span class="gxw">تبويب آخر يرسل هذه الدفعة الآن — انتظر نتيجته.</span>'); return; }
+    const r = out;
+    if (r && r.ok === true && r.dry_run === false && r.batch_id === bid) { b1PendClear(uid, bid); if (S.b1 && S.b1.gen === gen) S.b1.pv = null; say('<span class="gxok">✅ ' + (r.duplicate ? 'سبق تنفيذ هذه الدفعة (لا كتابة جديدة): ' : 'تم: ') + r.written_locations + ' موقع، ' + r.identities_created + ' هوية جديدة. افتح «GPS وخريطة الأبراج» لعرضها.</span>'); return; }
+    if (r && r.ok === false && B1_DEF.has(r.code) && !B1_AUTH[r.code]) { b1PendClear(uid, bid); say('<span class="gxe">❌ ' + esc(B1_ERR[r.code] || r.code) + ' — لم يُكتب شيء. أعد المعاينة من جديد.</span>'); return; }
+    b1PendMark(uid, bid, 'unknown');   // مبهم (انقطاع/رد غير مفهوم/server_error/جلسة أو دور تغيّر/رمز غير معروف): تبقى الدفعة بمعرّفها ومحتواها
+    const why = r && r.code && B1_ERR[r.code] ? esc(B1_ERR[r.code]) : (r && r.code ? 'رد غير متوقع (' + esc(r.code) + ')' : 'لم يصل الرد');
+    say('<span class="gxw">⚠️ ' + why + ' — لا يُعرف إن نُفّذت الدفعة. أعد نفس الطلب (آمن) أو استعلم عن حالتها بعد استعادة الاتصال/الدخول.</span> <button class="gxbtn" id="gxB1Retry">↻ إعادة نفس الطلب</button> <button class="gxbtn sec" id="gxB1Chk">🔎 استعلام</button>');
+    const rb = el('gxB1Retry'); if (rb) rb.onclick = () => b1Send(batch, planId, true, gen); const cb = el('gxB1Chk'); if (cb) cb.onclick = () => b1Check(batch, planId, gen);
+  } finally { B1_FLY = false; }
+}
+async function b1Check(batch, planId, gen) {   // استعلام عن حالة دفعة معلّقة دون أي كتابة: معاينة dry-run بنفس المعرّف (الخادم يعيد النتيجة المخزّنة duplicate إن كانت نُفّذت)
+  const uid = b1Uid(), tok = b1Tok(); if (!uid || !tok || !isOwner() || B1_FLY) return; const bid = batch.batch_id; const say = h => { if (S.b1 && S.b1.gen === gen && S.b1.uid === uid && b1Uid() === uid) { const rs = el('gxB1Res'); if (rs) { rs.innerHTML = h; return true; } } return false; };
+  const q = Object.assign({}, batch); delete q.confirm; B1_FLY = true; let r; try { say('جارٍ الاستعلام (بلا كتابة)…'); r = await csCall('app_gps_b1_import', { p_batch: q, p_dry_run: true }, { timeout: 40000, __lc: 1 }); } finally { B1_FLY = false; }
+  if (r && r.ok === true && r.duplicate === true && r.batch_id === bid) { b1PendClear(uid, bid); say('<span class="gxok">✅ الدفعة نُفّذت سابقاً: ' + r.written_locations + ' موقع، ' + r.identities_created + ' هوية جديدة (لا كتابة جديدة). أُزيلت الحالة المعلّقة.</span>'); return; }
+  if (r && r.ok === true && !r.duplicate) { say('<span class="gxw">الخادم لا يسجّل هذه الدفعة (غير منفّذة حتى الآن).</span> <button class="gxbtn sec" id="gxB1Drop">تجاهل الدفعة المعلّقة</button>'); const d = el('gxB1Drop'); if (d) d.onclick = () => { if (b1PendClear(uid, bid)) say('أُزيلت الدفعة المعلّقة. افتح الاستيراد من جديد لمعاينة جديدة.'); else say('<span class="gxe">تعذّر إزالتها (تغيّرت؟).</span>'); }; return; }
+  if (r && r.ok === false && B1_DEF.has(r.code) && r.code !== 'batch_id_reused') { say('<span class="gxw">الخادم رفض الاستعلام: ' + esc(B1_ERR[r.code] || r.code) + ' — الدفعة غير مسجّلة عنده.</span> <button class="gxbtn sec" id="gxB1Drop">تجاهل الدفعة المعلّقة</button>'); const d = el('gxB1Drop'); if (d) d.onclick = () => { if (b1PendClear(uid, bid)) say('أُزيلت الدفعة المعلّقة.'); }; return; }
+  say('<span class="gxw">تعذّر الاستعلام' + (r && r.code ? ' (' + esc(r.code) + ')' : '') + ' — الدفعة باقية؛ أعد المحاولة لاحقاً.</span>');
 }
 // ---------- location ----------
 function geoErr(c) { return c === 1 ? 'رُفض إذن الموقع. فعّله من إعدادات المتصفح/الجهاز لهذا الموقع ثم أعد المحاولة.' : c === 2 ? 'تعذّر تحديد الموقع (إشارة ضعيفة).' : c === 3 ? 'انتهت مهلة تحديد الموقع.' : 'الموقع غير مدعوم في هذا المتصفح.'; }
@@ -602,24 +771,24 @@ async function exportUpdate() {
     const pend = new Map(S.pendSpecs.map(s => [s.file, s])); const files = []; ((S.index && S.index.idx && S.index.idx.files) || []).forEach(s => { if (!pend.has(s.file)) files.push(s); }); S.pendSpecs.forEach(s => files.push(s));
     const idx = { format: 'tower-gps-index', version: 1, rev, updated: iso, files, overlay: { file: 'overlay.json', sha256: ovSha, rev }, basemap: (S.index && S.index.idx && S.index.idx.basemap) || null };
     const entries = [{ name: 'gps-data/index.json', data: enc.encode(JSON.stringify(idx, null, 1)) }, { name: 'gps-data/overlay.json', data: ovBytes }];
-    const d = await db(); for (const ps of S.pendSpecs) { const rec = await reqP(d.transaction('pending').objectStore('pending').get(ps.file)); if (!rec) throw new Error('ملف معلّق مفقود: ' + ps.file); entries.push({ name: 'gps-data/' + ps.file, data: new Uint8Array(rec.buf) }); }
+    const c = ctxNow(); const d = await pdb(c); for (const ps of S.pendSpecs) { const rec = await reqP(d.transaction('pending').objectStore('pending').get(ps.file)); if (!rec) throw new Error('ملف معلّق مفقود: ' + ps.file); entries.push({ name: 'gps-data/' + ps.file, data: new Uint8Array(rec.buf) }); }
     entries.push({ name: 'README.txt', data: enc.encode('ملفات تحديث GPS — إصدار ' + rev + '\r\n\r\n1) افتح مستودع التطبيق على GitHub.\r\n2) ارفع محتويات المجلد gps-data/ من هذا الأرشيف إلى مجلد gps-data/ في جذر المستودع (استبدل index.json و overlay.json وأضف ملفات KMZ).\r\n3) انتظر اكتمال نشر GitHub Pages ثم افتح GPS في التطبيق (أو اضغط «تحديث البيانات»): ينتشر التحديث للجميع.\r\n4) لا تعدّل الملفات يدوياً: الفهرس يحمل بصمات SHA-256 ويُرفض أي ملف لا يطابقها.\r\n') });
     const blob = zipStore(entries);
-    const nd = draftEnsure(); nd.exported = { sha: ovSha, rev, at: Date.now() }; await kvPut('draft', nd);
+    const nd = draftEnsure(); nd.exported = { sha: ovSha, rev, at: Date.now() }; await kvPut('draft', nd, c);
     deliver(blob, 'gps-update-r' + rev + '.zip', 'صُدّرت ملفات التحديث (إصدار ' + rev + '): ' + entries.length + ' ملفاً. ارفع محتوى gps-data/ إلى المستودع لينتشر للجميع.'); paintData();
   } catch (x) { msg('❌ تعذّر التصدير: ' + (x && x.message || x), 'gxe'); } finally { S.busy = false; }
 }
 async function importOverlayFile(file) {
-  if (!isOwner()) return; try {
+  if (!isOwner()) return; const c = ctxNow(); try {
     if (diffCount()) { msg('توجد مسودة غير منشورة؛ صدّرها أو «تجاهل المسودة» قبل استيراد مسودة أخرى.', 'gxw'); return; }
-    const o = JSON.parse(await file.text()); const c = cleanOverlay(o); if (c.err) throw new Error(c.err);
-    S.draft = c.ov; S.draft.baseRev = S.pub ? S.pub.rev : 0; S.draft.exported = null; await draftCommit(); rebuildEff(); paintAll(); msg('✅ استُوردت المسودة' + (c.bad ? ' (أُهمل ' + c.bad + ' سجل غير صالح)' : '') + ': ' + diffCount() + ' تغيير.', 'gxok');
+    const o = JSON.parse(await file.text()); if (!ctxLive(c)) return; const cc = cleanOverlay(o); if (cc.err) throw new Error(cc.err);
+    S.draft = cc.ov; S.draft.baseRev = S.pub ? S.pub.rev : 0; S.draft.exported = null; await draftCommit(); rebuildEff(); paintAll(); msg('✅ استُوردت المسودة' + (cc.bad ? ' (أُهمل ' + cc.bad + ' سجل غير صالح)' : '') + ': ' + diffCount() + ' تغيير.', 'gxok');
   } catch (x) { msg('❌ تعذّر استيراد المسودة: ' + (x && x.message || x), 'gxe'); }
 }
 async function dropDraft() {
   if (!isOwner()) return; const b = el('gxDropDraft'); if (!diffCount() && !S.draft) { msg('لا مسودة لتجاهلها.', 'gxw'); return; }
   if (b && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '⚠️ اضغط مرة ثانية للتأكيد'; setTimeout(() => { const bb = el('gxDropDraft'); if (bb) { bb.dataset.sure = ''; bb.textContent = '🗑️ تجاهل المسودة'; } }, 5000); return; }
-  try { S.draft = null; S.conflict = false; await kvDel('draft'); for (const ps of S.pendSpecs) await dropFile(ps.file, true); S.pendSpecs = []; await kvPut('pendSpecs', []); await loadAll(); rebuildEff(); S.sel = S.lineByKey.has(S.sel) ? S.sel : ''; if (b) { b.dataset.sure = ''; b.textContent = '🗑️ تجاهل المسودة'; } paintAll(); msg('🗑️ حُذفت المسودة؛ تُعرض النسخة المنشورة.', 'gxok'); }
+  const c = ctxNow(); try { S.draft = null; S.conflict = false; await kvDel('draft', c); for (const ps of S.pendSpecs) await dropFile(ps.file, true, true, c); S.pendSpecs = []; await kvPut('pendSpecs', [], c); await loadAll(); rebuildEff(); S.sel = S.lineByKey.has(S.sel) ? S.sel : ''; if (b) { b.dataset.sure = ''; b.textContent = '🗑️ تجاهل المسودة'; } paintAll(); msg('🗑️ حُذفت المسودة؛ تُعرض النسخة المنشورة.', 'gxok'); }
   catch (x) { msg('❌ ' + (x.message || x), 'gxe'); }
 }
 
@@ -699,19 +868,35 @@ window.gpsxOfflineStatus = async function () {
     at: S.dev && S.dev.rev === S.index.rev ? S.dev.at : null };
 };
 
+function paintLegacy() {   // مسودة/ملفات KMZ معلّقة قديمة (قبل العزل) في المخزن المشترك: محفوظة ومخفية عن الجميع؛ التبنّي صريح من مدير واحد، ينسخ ولا يحذف ولا يستبدل شيئاً عنده
+  const d = el('gxLegacy'); if (!d) return; const L = S.legacy;
+  if (!isOwner() || !L || L.claimed || !(L.draft || L.pend)) { d.innerHTML = ''; return; }
+  d.innerHTML = '<div class="gxc gxm gxw">توجد مسودة/ملفات KMZ معلّقة قديمة (من قبل عزل الحسابات) محفوظة ومخفية عن الجميع ولم تُحذف. <button class="gxbtn sec" id="gxClaim">تبنّي المسودة القديمة لحسابي (نسخ)</button></div>'; const b = el('gxClaim');
+  if (b) b.onclick = async () => { const c = ctxNow(); if (!ctxWrite(c)) return; b.disabled = true; try {
+      const sd = await db(), kvs = await reqP(sd.transaction('kv').objectStore('kv').getAll()), gs = k => (kvs.find(x => x.k === k) || {}).v || null; if (gs('legacy_claimed')) { await loadAll(); paintLegacy(); return; }
+      const pd = await pdb(c), pk = await reqP(pd.transaction('kv').objectStore('kv').getAll()), gp = k => (pk.find(x => x.k === k) || {}).v || null;
+      const have = new Set((gp('pendSpecs') || []).map(x => x.file)), np = (gp('pendSpecs') || []).slice(); let n = 0, skipped = 0;
+      for (const sp of (gs('pendSpecs') || [])) { if (have.has(sp.file)) { skipped++; continue; } const rec = await reqP(sd.transaction('pending').objectStore('pending').get(sp.file)); if (!rec) { skipped++; continue; }
+        const r = await parseKmz(rec.buf, sp); await saveFile(sp.file, { file: sp.file, sha256: sp.sha256, bytes: sp.bytes, at: Date.now(), pending: true, owner: c.uid, points: r.pts.length }, r, rec.buf, c); np.push(sp); n++; }
+      if (n) await kvPut('pendSpecs', np, c); let dr = 0; if (gs('draft') && !gp('draft')) { await kvPut('draft', gs('draft'), c); dr = 1; } else if (gs('draft')) skipped++;
+      if (!ctxWrite(c)) throw new Error('not_owner'); const tx = sd.transaction('kv', 'readwrite'); tx.objectStore('kv').put({ k: 'legacy_claimed', v: { uid: c.uid, at: Date.now() } }); await txDone(tx);
+      await loadAll(); rebuildEff(); paintAll(); paintLegacy(); msg('✅ نُسخ إلى حسابك: ' + n + ' ملف معلّق' + (dr ? ' ومسودة' : '') + (skipped ? ' — تُركت ' + skipped + ' (موجودة عندك أو مفقودة؛ لا استبدال)' : '') + '. النسخة القديمة باقية دون حذف.', 'gxok');
+    } catch (x) { b.disabled = false; msg('❌ ' + (x && x.message || x), 'gxe'); } };
+}
 // ---------- entry ----------
 window.gpsxOpenImpl = async function (tok) {
   const root = el('gpsxRoot'); if (!root) return; S.open = true; S.sel = ''; S.pick = null; S.editing = null; S.user = null; S.locMsg = ''; S.filter = 'all'; S.msg = null; S.panel = ''; S.addKmz = null; S.sync = { state: 'idle', note: '' };
-  build(root); paintLoc(); try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  bumpCtx(); S.b1 = null; S.draft = null; S.pub = null; S.pendSpecs = []; S.files = new Map(); S.base = []; S.legacy = null; S.hiddenPending = 0;   // N25R58a: لا بيانات حساب سابق قبل تحميل بيانات الحساب الحالي
+  build(root); root.insertAdjacentHTML('afterbegin', '<div id="gxLegacy"></div>'); paintLoc(); try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   try { await loadAll(); rebuildEff(); } catch (x) { msg('❌ تعذّر فتح تخزين الجهاز: ' + (x && x.message || x), 'gxe'); }
   const saved = lsGet('gpsx_sel_' + accountKey()) || (window.__gpsOnly ? lsGet('gpsx_last') : ''); if (saved && S.lineByKey.has(saved) && !S.lineByKey.get(saved).deleted) S.sel = saved;
-  paintAll(); if (S.ro) { try { S.ro.disconnect(); } catch (e) {} } try { S.ro = new ResizeObserver(() => resize()); S.ro.observe(el('gxWrap')); } catch (e) {}
+  paintLegacy(); paintAll(); if (S.ro) { try { S.ro.disconnect(); } catch (e) {} } try { S.ro = new ResizeObserver(() => resize()); S.ro.observe(el('gxWrap')); } catch (e) {}
   const o = OM(); if (o && !S._omHook) { S._omHook = true; try { o.onChange(() => { if (S.open) { requestDraw(); paintData(); } }); o.init().then(() => { if (S.open) { requestDraw(); paintData(); } }); } catch (e) {} }
   setTimeout(async () => { resize(); if (S.sel) { const L = S.lineByKey.get(S.sel); if (L && !L.local) await ensureLine(L); fit(); } else if (S.lines.length) fitAll(); requestDraw(); }, 0);
   doSync(false);   // خلفية: لا تمنع العرض من البيانات المحفوظة
 };
-window.gpsxLeave = function () { S.open = false; S.user = null; S.locMsg = ''; S.editing = null; try { if (S.ro) S.ro.disconnect(); } catch (e) {} };
-window.__gpsxInfo = function () { const st = S.sel ? lineStats(S.sel) : null; return { lines: S.lines.length, points: S.pts.length, basePoints: S.base.length, files: S.files.size, sel: S.sel, shown: S.shown, stats: st, user: S.user ? { lat: S.user.lat, lon: S.user.lon, acc: S.user.acc } : null, view: Object.assign({}, S.view), pick: S.pick, editing: !!S.editing, owner: isOwner(), sync: S.sync.state, syncNote: S.sync.note, pubRev: S.pub ? S.pub.rev : null, indexRev: S.index ? S.index.rev : null, draft: diffCount(), conflict: S.conflict, pend: S.pendSpecs.length, dev: S.dev, lineInfo: S.allLines.map(l => ({ key: l.key, name: l.name, n: l.n, kind: l.kind, local: l.local, deleted: l.deleted, scope: l.scopeAr })) }; };
+window.gpsxLeave = function () { bumpCtx(); S.b1 = null; S.addKmz = null; S.draft = null; S.pendSpecs = []; S.legacy = null; S.open = false; S.user = null; S.locMsg = ''; S.editing = null; try { if (S.ro) S.ro.disconnect(); } catch (e) {} };
+window.__gpsxInfo = function () { const st = S.sel ? lineStats(S.sel) : null; return { hidden: S.hiddenPending || 0, hasDraft: !!S.draft, pend: (S.pendSpecs || []).length, legacy: S.legacy ? { draft: !!S.legacy.draft, pend: !!S.legacy.pend } : null, lines: S.lines.length, points: S.pts.length, basePoints: S.base.length, files: S.files.size, sel: S.sel, shown: S.shown, stats: st, user: S.user ? { lat: S.user.lat, lon: S.user.lon, acc: S.user.acc } : null, view: Object.assign({}, S.view), pick: S.pick, editing: !!S.editing, owner: isOwner(), sync: S.sync.state, syncNote: S.sync.note, pubRev: S.pub ? S.pub.rev : null, indexRev: S.index ? S.index.rev : null, draft: diffCount(), conflict: S.conflict, pend: S.pendSpecs.length, dev: S.dev, lineInfo: S.allLines.map(l => ({ key: l.key, name: l.name, n: l.n, kind: l.kind, local: l.local, deleted: l.deleted, scope: l.scopeAr })) }; };
 window.__gpsxDrawn = function () { return S.drawn.map(d => { const e = EFF.get(d.id); return { id: d.id, x: d.x, y: d.y, ov: !!d.ov, num: e ? e.num : null, tk: e ? e.tk : null, edited: e ? e.edited : false, added: e ? e.added : false, line: e ? e.line : null }; }); };
 window.__gpsxPoint = function (id) { const e = EFF.get(id); return e ? { id, num: e.num, tk: e.tk, tSrc: e.tSrc, lat: e.lat, lon: e.lon, edited: e.edited, added: e.added, line: e.line, raw: e.p.raw, baseLat: e.p.lat, baseLon: e.p.lon } : null; };
 window.__gpsxIds = function (lineKey) { return (S.byLine.get(lineKey) || []).map(p => p.id); };

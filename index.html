@@ -532,8 +532,7 @@ tbody tr:hover { background: #F7FAFC; }
     <div class="card" onclick="showPage('form');clearForm();"><span class="icon">➕</span><span class="label">إضافة كشف</span></div>
     <div class="card" id="svcHubCard" onclick="openRecordsHubFeature()"><span class="icon">📚</span><span class="label">السجلات والتقارير</span></div>
     <div class="card" onclick="showPage('lines');showLinesHome();"><img src="icon-lines.png" class="icon-img icon-img-xl"><span class="label">الخطوط</span></div>
-    <div class="card" id="svcGpsCard" onclick="openGpsFeature()"><span class="icon">📍</span><span class="label">خريطة الأبراج (القديمة)</span></div>
-    <div class="card" id="svcGpsxCard" onclick="openGpsSection()"><span class="icon">🧭</span><span class="label">GPS</span></div>
+    <div class="card" id="svcGpsxCard" onclick="openGpsMap()"><span class="icon">🧭</span><span class="label">GPS وخريطة الأبراج</span></div>   <!-- N25R58-GPS-B1: بطاقة واحدة (كانت بطاقتين: GPS + الخريطة القديمة) -->
     <div class="card" onclick="showPage('thermal');showThermalHome();"><img src="icon-thermal.png" class="icon-img icon-img-lg"><span class="label">الكشف الحراري</span></div>
     <div class="card" onclick="showPage('departures');loadDepartures();"><span class="icon">🚨</span><span class="label">المغادرات</span></div>
     <div class="card" onclick="showPage('pendingSync');renderPendingSyncPage();"><span class="icon">⏳</span><span class="label">المعلّقة</span></div>
@@ -3985,6 +3984,7 @@ function enterApp() {
 }
 
 function logout(skipServer) {
+  try { if (typeof gpsxLeave === 'function') gpsxLeave(); } catch (e) {} try { if (typeof tmapLeave === 'function') tmapLeave(); } catch (e) {}   // N25R58a: لا تبقى مسودات/دفعات/نقاط GPS الخاصة في الذاكرة بعد الخروج (التخزين المحلي لكل حساب يبقى مفصولاً)
   try { if (window.LCopy) window.LCopy.onLogout(); } catch (e) {}   // N25R50: النسخة تبقى مخزّنة لحسابها لكنها لا تُقرأ بلا جلسة نفس الحساب
   if (typeof memoSessionEnd === 'function') memoSessionEnd();   // معاينة المذكرة المفتوحة لا تبقى بعد الخروج
   const tok = CS_AUTH.token;
@@ -4033,8 +4033,7 @@ const HOME_CATALOG = [
   { id: 'lines', sec: 'lines', name: 'الخطوط', sub: 'بيانات وحالة الخطوط', img: 'icon-lines.png', cls: 'icon-img icon-img-xl', legacy: 'homeLinesCard', avail: _any, open: () => { showPage('lines'); showLinesHome(); } },
   { id: 'lines_info', sec: 'lines', name: 'بيانات الخطوط', sub: 'جدول الخطوط', icon: '📋', avail: _any, open: () => { showPage('lines'); showLinesHome(); return showLinesInfo(); } },
   { id: 'lines_status', sec: 'lines', name: 'حالة الخطوط', sub: 'الموقف الحالي', icon: '📡', avail: _any, open: () => { showPage('lines'); showLinesHome(); return showLinesStatus(); } },
-  { id: 'gpsx', sec: 'lines', name: 'GPS', sub: 'خطوط ونقاط الأبراج (أوفلاين)', icon: '🧭', avail: _any, open: () => openGpsSection() },
-  { id: 'tower_map', sec: 'lines', name: 'خريطة الأبراج (القديمة)', sub: 'الخريطة التشغيلية', icon: '📍', avail: _any, open: () => openGpsFeature() },
+  { id: 'gpsx', sec: 'lines', name: 'GPS وخريطة الأبراج', sub: 'الخريطة التشغيلية، أقرب برج، بيانات GPS', icon: '🧭', avail: _any, open: () => openGpsMap() },   // N25R58-GPS-B1: بطاقة واحدة؛ المعرّف القديم tower_map اسم بديل (HOME_ALIAS) يُدمج بموضع الأول
   { id: 'departures', sec: 'dep', name: 'المغادرات', sub: 'متابعة الأعطال', icon: '🚨', avail: _any, open: () => { showPage('departures'); loadDepartures(); } },
   { id: 'dep_treat', sec: 'dep', name: 'معالجة المغادرات', sub: 'تسجيل معالجة', icon: '🔧', avail: _any, open: _depOpen('treat') },
   { id: 'dep_log', sec: 'dep', name: 'سجل المعالجات', sub: 'المغادرات المعالَجة', icon: '✅', avail: _any, open: _depOpen('log') },
@@ -4078,7 +4077,8 @@ function homePubWrite(version, ids, by, at) {
   try { localStorage.setItem(HOME_PUB_KEY, JSON.stringify(_homePub)); } catch (e) {}
 }
 function homePubVer() { const p = homePubRead(); return p ? p.version : 0; }
-function _homeClean(ids) { const seen = {}, out = []; (ids || []).forEach(id => { if (typeof id === 'string' && HOME_BY_ID[id] && !seen[id]) { seen[id] = 1; out.push(id); } }); return out; }
+const HOME_ALIAS = { tower_map: 'gpsx' };   // N25R58-GPS-B1: «خريطة الأبراج (القديمة)» دُمجت في «GPS وخريطة الأبراج»: من لديه أيهما أو كليهما تظهر بطاقة واحدة بموضع الأول؛ من أخفاهما لا تُفرض عليه
+function _homeClean(ids) { const seen = {}, out = []; (ids || []).forEach(id => { if (typeof id === 'string' && HOME_ALIAS[id]) id = HOME_ALIAS[id]; if (typeof id === 'string' && HOME_BY_ID[id] && !seen[id]) { seen[id] = 1; out.push(id); } }); return out; }
 function homeLocalRaw() {
   const u = _homeUid(); if (!u) return null;
   try { const o = JSON.parse(localStorage.getItem(HOME_LAYOUT_KEY + u) || 'null'); if (!o || o.v !== 1 || !Array.isArray(o.ids)) return null; return { ids: _homeClean(o.ids), pv: typeof o.pv === 'number' ? o.pv : 0 }; } catch (e) { return null; }
@@ -11006,6 +11006,7 @@ function openDepLogExportModal() { return featRun(['lexp'], () => openDepLogExpo
 // الجلسة/الصلاحيات، صفحة المعلّقة، أدوات Canvas/PDF المشتركة. كل وحدة هنا: Promise واحد مشترك، تنفيذ مرة واحدة، إعادة المحاولة بعد الفشل.
 function showLinesInfo() { return featRun(['lpg'], () => showLinesInfoImpl(), 'lpg'); }
 function openGpsSection() { showPage('gpsx'); return featRun(['gpsx', 'omap'], (tok) => gpsxOpenImpl(tok), 'gpsx'); }   // N25-R46: قسم GPS المستقل (تجريبي)
+function openGpsMap() { return openGpsFeature(); }   // N25R58-GPS-B1: مدخل واحد «GPS وخريطة الأبراج» = الخريطة التشغيلية؛ بيانات GPS الخاصة (KMZ) وإدارتها من داخلها (openGpsSection)
 function openGpsFeature() { showPage('lines'); { const h = document.getElementById('linesHomeView'); if (h) h.style.display = 'none'; } return showTowerMap(); }
 // N25-R40: العودة إلى الخريطة من تفاصيل برج/كشف بصري/كشف حراري فُتحت منها (المستوى يُدفع بعد فتح الوجهة)
 function backToMap() {

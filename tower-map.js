@@ -703,13 +703,42 @@ function updModeUi() {
   const cnt = el('tmMultiCount'); if (cnt) cnt.textContent = 'المحدد: ' + S.sel.length;
 }
 function setMode(m) { if (S.mode === m) return; S.mode = m; if (m === 'single') S.sel = S.sel.slice(0, 1); updModeUi(); buildSelectors(); loadData(); }
+// ---------- N25R58-GPS-B1: بحث (اسم رسمي / رقم) وأقرب برج داخل المدخل الموحّد ----------
+const toAsciiDigits = v => String(v == null ? '' : v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+const offName = n => { try { return typeof lineOfficialName === 'function' ? lineOfficialName(n) : n; } catch (e) { return n; } };
+function searchRun() {
+  const box = el('tmSearchRes'); if (!box) return;
+  const q = toAsciiDigits(el('tmSearchQ').value).replace(/\s+/g, ' ').trim(); if (!q) { box.innerHTML = ''; return; }
+  let names = []; try { names = typeof lineCatalogNames === 'function' ? lineCatalogNames() : []; } catch (e) {}
+  const isNum = /^\d{1,6}$/.test(q), ql = q.toLowerCase();
+  const lines = isNum ? [] : names.filter(n => offName(n).toLowerCase().indexOf(ql) >= 0 || String(n).toLowerCase().indexOf(ql) >= 0).slice(0, 8);
+  const tw = (isNum ? S.rows.filter(r => String(r.number) === q) : S.rows.filter(r => (offName(r.line) + ' ' + r.number).toLowerCase().indexOf(ql) >= 0 && !lines.length)).slice(0, 12);
+  S.search = { lines, tw };
+  let h = '';
+  lines.forEach((n, i) => { h += '<button class="btn btn-secondary btn-sm tmSr" data-k="l" data-i="' + i + '" style="display:block;width:100%;text-align:right;margin-bottom:4px">📏 خط: ' + esc(offName(n)) + '</button>'; });
+  tw.forEach((r, i) => { h += '<button class="btn btn-secondary btn-sm tmSr" data-k="t" data-i="' + i + '" style="display:block;width:100%;text-align:right;margin-bottom:4px">🗼 برج ' + esc(r.number) + ' — ' + esc(offName(r.line)) + '</button>'; });
+  if (!h) h = '<div style="color:#744210">' + (isNum ? (S.rows.length ? 'لا يوجد برج بهذا الرقم بين الأبراج المعروضة (قد يكون بلا موقع محفوظ بعد).' : 'اختر خطاً أولاً (أو «كل الخطوط») ثم ابحث برقم البرج.') : 'لا نتيجة. اكتب جزءاً من اسم الخط الرسمي أو رقم البرج.') + '</div>';
+  box.innerHTML = h;
+  box.querySelectorAll('.tmSr').forEach(b => b.onclick = () => {
+    const i = Number(b.dataset.i);
+    if (b.dataset.k === 'l') { const n = S.search.lines[i]; if (!n) return; S.mode = 'single'; S.sel = [n]; updModeUi(); buildSelectors(); loadData(); box.innerHTML = ''; }
+    else { const r = S.search.tw[i]; if (!r) return; setView(r.lat, r.lon, Math.max(S.view.z, 15)); selectRow(r); }
+  });
+}
+function nearestGo() {   // موقعي بإذن المستخدم وبالذاكرة فقط (لا إرسال)؛ بعد تحديده تُعرض أقرب الأبراج ومسافتها المستقيمة
+  const done = () => { const b = el('tmNearest'); if (b && b.scrollIntoView) { try { b.scrollIntoView({ block: 'center' }); } catch (e) {} } };
+  if (S.user) { computeNearest(); done(); return; }
+  Promise.resolve(locateMe()).then(done, done);
+}
 function build(root) {
-  root.innerHTML = '<div class="page-title" style="margin-bottom:8px">🗺️ خريطة الأبراج</div>' +
+  root.innerHTML = '<div class="page-title" style="margin-bottom:8px">🧭 GPS وخريطة الأبراج</div>' +
     '<div class="form-card" style="margin-bottom:10px;padding:12px">' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><button id="tmMode_single" class="btn btn-sm">خط واحد</button><button id="tmMode_multi" class="btn btn-sm">عدة خطوط</button><button id="tmMode_all" class="btn btn-sm">كل الخطوط</button></div>' +
     '<div id="tmSingleBox"><select id="tmSingle" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid #ccc;font-family:inherit;font-size:14px"></select></div>' +
     '<div id="tmMultiBox" style="display:none"><input id="tmMultiQ" placeholder="بحث عن خط…" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid #ccc;font-family:inherit;margin-bottom:6px"><div id="tmMultiList" style="max-height:200px;overflow:auto;border:1px solid #edf2f7;border-radius:8px;padding:4px"></div><div style="display:flex;justify-content:space-between;margin-top:6px;font-size:12px"><span id="tmMultiCount"></span><a href="javascript:void(0)" id="tmMultiClear">مسح الاختيار</a></div></div>' +
     '<div id="tmAllBox" style="display:none;font-size:13px;color:#4a5568">تُعرض أبراج كل الخطوط (تجميع تلقائي للعلامات للحفاظ على سرعة الواجهة).</div>' +
+    '<div style="display:flex;gap:6px;margin-top:8px"><input id="tmSearchQ" type="search" inputmode="search" autocomplete="off" placeholder="🔎 ابحث باسم الخط الرسمي أو برقم البرج…" style="flex:1;padding:8px 12px;border-radius:8px;border:1px solid #ccc;font-family:inherit;font-size:14px"><button id="tmSearchGo" class="btn btn-secondary btn-sm">بحث</button></div><div id="tmSearchRes" style="margin-top:6px;font-size:12px"></div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button id="tmNearBtn" class="btn btn-secondary btn-sm">📌 أقرب برج (مسافة مستقيمة)</button>' + (isAdminNow() && !window.__gpsOnly ? '<button id="tmKmzBtn" class="btn btn-secondary btn-sm">🗂️ بيانات GPS الخاصة (KMZ) وإدارتها واستيراد المواقع</button>' : '') + '</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button id="tmAddPtBtn" class="btn btn-secondary btn-sm">📍 إضافة نقطة لبرج بلا علامة</button>' + (isAdminNow() ? '<button id="tmAddTowerBtn" class="btn btn-secondary btn-sm">➕ إضافة برج</button>' : '') + '</div><div id="tmAddPt" style="display:none;margin-top:8px;padding:8px;border:1px solid #cbd5e0;border-radius:8px;font-size:12px"></div>' +
     '<label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:#4a5568"><input type="checkbox" id="tmBg"> إظهار الشوارع (خلفية الخريطة)</label><div id="tmBgNote" style="font-size:11px;color:#7B341E;margin-top:4px"></div>' +
     '<details id="tmOffBox" style="margin-top:10px;border-top:1px solid #edf2f7;padding-top:8px"><summary id="tmOffSum" style="font-size:12px;font-weight:700;color:#4a5568;margin-bottom:4px;cursor:pointer">📴 العمل بدون إنترنت (تنزيل خريطة واسط ونقاط الخط)</summary>' +
@@ -731,6 +760,8 @@ function build(root) {
   el('tmBg').checked = !S.streetsOff; el('tmBg').onchange = () => setStreets(el('tmBg').checked);
   el('tmZin').onclick = () => zoomAt(S.W / 2, S.H / 2, 1); el('tmZout').onclick = () => zoomAt(S.W / 2, S.H / 2, -1); el('tmFit').onclick = () => { const pts = refPoints().concat(S.rows); if (pts.length) { fitBounds(pts, 40); frameIndependent(); } };
   el('tmLocBtn').onclick = () => { locateMe(); };
+  el('tmSearchGo').onclick = () => searchRun(); el('tmSearchQ').onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); searchRun(); } }; el('tmSearchQ').oninput = () => { if (!el('tmSearchQ').value.trim()) { const b = el('tmSearchRes'); if (b) b.innerHTML = ''; } };
+  el('tmNearBtn').onclick = () => nearestGo(); { const kb = el('tmKmzBtn'); if (kb) kb.onclick = () => { if (!isAdminNow()) return; try { window.tmapLeave(); } catch (e) {} if (typeof openGpsSection === 'function') openGpsSection(); }; }
   el('tmAddPtBtn').onclick = () => addPtOpen();
   { const ab = el('tmAddTowerBtn'); if (ab) ab.onclick = () => { const ln = S.mode === 'single' ? S.sel[0] : (S.sel.length === 1 ? S.sel[0] : null); if (!ln) { try { showToast('اختر خطاً واحداً أولاً لإضافة برج إليه', 'error'); } catch (e) {} return; } topoFromMap(ln, {}); }; }
   bindPointer(el('tmCanvas'));

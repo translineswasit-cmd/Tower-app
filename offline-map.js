@@ -344,6 +344,9 @@ async function download(opts) {
     const cl = Number(resp.headers.get('content-length') || 0); if (cl && man.bytes && cl !== man.bytes) throw new Error('size_mismatch_header');
     const rd = resp.body.getReader();
     return await ingest(() => rd.read(), man.bytes, man, man.file, ac.signal);
+  } catch (e) {
+    if (ST.job && ST.job.phase === 'downloading' && !ST.job.id) { const c = !!((e && e.cancelled) || ac.signal.aborted || (e && e.name === 'AbortError')); setJob({ phase: c ? 'cancelled' : 'failed', label: 'manifest', done: 0, total: 0, err: c ? 'cancelled' : String(e && e.message || e) }); }   // فشل قبل بدء النسخ (مساحة/شبكة/طول): لا تبقى الحالة «جارٍ التنزيل»
+    throw e;
   } finally { ST.abort = null; }
 }
 async function importFile(file, manifest) {
